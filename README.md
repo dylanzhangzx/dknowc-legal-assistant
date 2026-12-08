@@ -1,5 +1,7 @@
 # 深知法律助手（skills.sh Public 版）
 
+**当前版本：1.0.8（2026-12-08）** ｜ 内核：溯源核验报告生成器 1.0.5
+
 用深知的检索与政策数据接口处理法律需求：查法条、做法律问答、核对司法解释、核验合同/合规依据，最终交付一份可逐条回看原文的**溯源核验报告**。
 
 本版本不内置 API Key：优先读环境变量 `DKNOWC_API_KEY`，宿主读不到时自动读本机专用配置文件 `~/.config/dknowc/api_key`（Windows 为 `%APPDATA%/dknowc/api_key`）；未配置时按 `reference/onboarding_scripts.md` 引导开通。

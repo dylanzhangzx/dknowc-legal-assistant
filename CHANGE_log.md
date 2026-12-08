@@ -1,5 +1,111 @@
 # 变更记录
 
+## v1.0.8（2026-12-08，继承上游内核 dk-trace-report 1.0.5 ＋ 清空官方信源白名单）
+
+### 内核整体继承（渲染内核 1.0.4 → 1.0.5）
+
+- **5 个内核文件整体替换为上游 1.0.5 版本，逐字节一致（`cmp` 5/5 SAME）**：
+  `render_trace_html.py`（唯一有变化，`71669442…b1b967`）、`build_report_input.py`、`trust_digest.py`、`chart_embed.py`、`run_paths.py`（后四个本版无内容变化）。
+  > 1.0.4 因缺陷弃用、未发布：每份报告页眉会渲染 `官方信源白名单：mpfa.org.hk ｜ 白名单模式：replace ｜ 引用严格模式：开`，把配置内部值暴露给最终用户。本版 1.0.5 已删除该行。
+- **报告界面**：删除核验单「生效策略 ｜ 官方信源白名单… ｜ 白名单模式」整行，`replace`/`merge` 等内部枚举不再出现在用户可见文本；`verification["policy"]` 数据仍保留（供 `--contract` 与排障）。
+- **`--contract` 新增自查字段**：`config.official_host_allow_effective` / `official_host_allow_mode` / `official_org_allow_effective`，升级后不用再靠页眉猜生效值。
+- **内核默认值修正**：删除内核内置的香港某法定机构域名默认值（`official_host_allow` 默认改 `[]`、删除 `OFFICIAL_HOST_ALLOW` 常量）；属地专名（港澳法定机构名）移出内核正则，改由新增可选键 `official_org_allow`（默认 `[]`）承载。**gov 域名自动识别不变**（`*.gov`/`*.gov.cn`/`*.gov.hk`/`*.gov.mo`）。
+- **未继承**：`check_release.py` 是仓库侧工具、不入包。
+
+### 产品侧配置：`official_host_allow` 清空为 `[]`
+
+- 原值 `["mpfa.org.hk"]` **是抄来的、不是本产品业务需要**，依据：
+  1. 它是内核 1.0.2/1.0.3 的**默认值**（上游 `DEFAULT_CONFIG` 与 `OFFICIAL_HOST_ALLOW` 常量都是它），上游测试还断言「默认白名单 == mpfa.org.hk」；
+  2. 上游 `config/examples/{ppt,doc,legal,trusted,tax}.json` **5 个示例全部**写它，各产品抄 examples 时一起继承（7 个产品里 6 个错配）；
+  3. 本产品范围明确「仅覆盖中国大陆法律，港澳台及外国法不覆盖」（`SKILL.md:58`），业务规则无香港强积金／积金局场景；
+  4. 本产品内 mpfa 其余出现位置全是测试夹具（`test_two_track.py` 拿积金局当「官方外部来源」样例、`test_trust_fixes.py` 用 `apply_config` 临时覆盖）；
+  5. 大陆官方来源由内核 `OFFICIAL_HOST_RE=(^|\.)gov(\.|$)` 自动判定，删掉白名单**不影响大陆判定**。
+- 本版起 `official_host_allow: []`（显式拒绝），11 个渠道配置随重建同步；若将来确有「非 gov 但确属官方」的来源，按内核 `reference/official-sources-参考清单.md` 精确增补，不再整体抄示例。
+- 升级前后对比（`--contract`）：`official_host_allow_effective` 由 `["mpfa.org.hk"]` → `[]`；`official_org_allow_effective` = `[]`。
+
+### 验证
+
+- 自有全量测试：**320 项全过 / 0 失败**（`tests/run_all_tests.py`；较 1.0.7 的 318 项 +2，见下条）；内核一致性守门通过（比对上游 1.0.5）。
+- **随内核语义修正更新了 3 处测试断言**（产品侧测试夹具，非内核改动）：原先断言「香港积金局域名/机构名默认判官方」，1.0.5 起属地专名移出内核正则、默认白名单清空 → 改为断言「默认不判官方」，并新增「显式配 `official_host_allow`/`official_org_allow` 后判官方」的用例（`tests/test_trust_fixes.py`、`tests/test_two_track.py`，净 +2 项）。这是有意行为修正的配套，不是放宽断言。
+- 真实输入渲染一次：报告内 `mpfa`、「官方信源白名单」、「生效策略」**均 0 命中**；图表章节、核验单五项、角标绑定均正常。
+- `--check-only --all`：**11/11 通过**（确认母版 H1 修复未被换内核破坏）；`check_release`：包内 `[GATE-PASS]`。
+
+## v1.0.7（2026-12-08，继承上游内核 dk-trace-report 1.0.4 ＋ 母版 H1 修复）
+
+### 内核整体继承（渲染内核 1.0.3 → 1.0.4）
+
+- **5 个内核文件整体替换为上游 1.0.4 版本，逐字节一致（`cmp` 5/5 SAME）**：
+  `render_trace_html.py`（+141/−9，3657→3789 行）、`chart_embed.py`（+18/−2，353→369 行）、`run_paths.py`（+19/−1，95→113 行）；
+  `build_report_input.py`、`trust_digest.py` 本版无内容变化。内核仍禁止 fork，业务差异只进 `scripts/trace_report.config.json`。
+- 上游 1.0.4 只做四组改动，法律助手实际受影响的是：
+  1. **`PPT-05` `agent_track.require_complete` 真生效**（修漏传）：本产品该键默认 `true`、未显式配 `false`，**行为与 1.0.3 相同**。
+  2. **`PPT-04` `required_labels` 支持按阶段取值**：本产品仍用默认五项显示名，未配 dict，**行为不变**；将来若接双版可配 `{outline:[…], final:[…]}`，值必须写显示名（填键名会被判缺项 → `exit 15`）。
+  3. **`G1` 新增 `--contract` 机器可读契约出口**（纯只读）：输出 `kernel_version`、退出码表（含义/触发/是否出产物）、`--stage` 支持情况、`required_labels` 期望形态、5 个内核脚本 SHA-256、config schema 版本。本版实测：`kernel_version=1.0.4`，`scripts_sha256` 与发布包一致。
+  4. **`G6` 安装根/资源根分开解析**：安装根改为「从脚本目录向上找最近的含 `SKILL.md` 的目录」，资源根改为「就近找 `resources/`」。本产品是单 skill 布局，**解析结果不变**；在办公助手组合包内作为子技能时，写保护范围回到包根、图表资源不再因绑安装根而静默丢失。
+- **退出码与默认值均无变化**（10–15 语义冻结，未新增生效码；`16` 仅预留）。码值区间冻结：内核用 0–19，20–39 留给产品侧自研脚本。
+- **未继承**：`check_release.py` 是仓库侧工具、不入包，本次未替换。
+
+### 母版 H1 修复（构建链恢复，本次一并修）
+
+- **现象**：母版 `SKILL.md` 的 H1 曾变成 `# 深知法律助手（SkillHub Public 版）`——即母版被渠道渲染产物覆盖过；而 `tools/build_channel.py` 要求母版 H1 是裸标题 `# 深知法律助手` 再逐渠道加后缀，导致 `build_channel.py --check-only --all` **11 个渠道全部失败**（报 `SKILL.md: H1 '# 深知法律助手' not found`），**无法从母版重建任何渠道包**。
+- **修复**：H1 改回 `# 深知法律助手`；全量排查母版其余段落，未发现其它渠道渲染残留（`README.md` 首行按渲染器契约本就应带 SkillHub 后缀，保留不动；`attribution.json` 的 `channel=skillhub` 属母版本位）。
+- **验证**：修复后 `--check-only --all` **11/11 通过**；再逐渠道 `--check-only --compare-zip`（对比已发布的 1.0.6 包）**11/11 内容逐文件一致**，证明母版已恢复为可对全渠道渲染的干净态、且除 H1 外无其它残留。
+- **影响**：已发布的 1.0.6 渠道包内容不受影响（包内文件本就是渲染态、字段齐全）；本次只恢复构建能力。
+
+### 不在本版（明确排除）
+
+- 2026-12-05 记录在案的「用户显式指令例外四条 / 凭证不可用降级阶梯 / 交付形态三条」规则**未并入本版**（属优化项，另议窗口），本版只做换内核 + 修 H1 + 升版本三件事，避免审核范围失控。
+
+### 测试
+
+- **自有全量 318 项全过**（unittest 形态 159 + 独立脚本形态 159），入口 `python3 tests/run_all_tests.py`，与 1.0.6 基线一致、无新增失败。
+- 内核一致性守门 `test_kernel_five_files_match_upstream` 通过（比对上游 1.0.4）。
+- `check_release.py`：见发布记录（本次打包前实跑）。
+
+## v1.0.6（2026-12-02，继承上游内核 dk-trace-report 1.0.3）
+
+### 内核整体继承（渲染内核 1.0.2 → 1.0.3）
+
+- **5 个内核文件整体替换为上游 1.0.3 版本**，逐字节一致：`render_trace_html.py`（+344/−80）、`build_report_input.py`、`trust_digest.py`、`chart_embed.py`、`run_paths.py`（后四个文件本次无内容变化）。内核仍禁止 fork，业务差异只进 `scripts/trace_report.config.json`。
+- 上游 1.0.3 合计 18 条改动，法律助手实际受影响的是以下几项：
+  1. **自检齐全强制（`agent_track.require_complete`，默认 true）**：自检整份缺失 / 缺项 / 某项写成散文无法识别，均按「AI 验收未执行」拦截，**新增退出码 15**；分母由「实际提交项数」改为「配置应有项数」。本产品自检恰好就是内核默认五项（`fact_basis`/`binding`/`consistency`/`freshness`/`no_gap`），语义无变化，**但从此缺一项就不出报告**。`pending` 仍算已执行、不拦。
+  2. **失败退出码细分 10–15**：10 角标绑不上 / 11 缺摘录 / 12 AI 否决 / 13 证据不可回查 / 14 域内核验未通过或指纹失效 / 15 自检不齐全。编排侧可据此直接定位该回哪一步，不必再匹配中文串。
+  3. **研究资料统计不再假 0**（本产品 2026-12-02 上报的需求 LAW-01 被采纳）：表格未挂在标题含「事实/口径/数据」的节下时，stdout 输出「未识别到表格」、stderr 给原因、报告步骤 2 同步标注；判据不放宽，避免误计。
+  4. **引用识别按材料集合（`citation_strict_ids`，默认开）**：`依据[12]` 这类文号不再被误当角标重编号；代价是角标编号写错不再直接报错，改为 stderr 提示。
+  5. **`agent_track.enabled=false` 真正生效**（1.0.2 是死开关）；**`selfcheck.labels` 改为整体替换**（此前配了会与默认五项深合并成 10 项）。
+  6. 表格转义竖线 `\|` 正确切分、标题角标不再"计数但不渲染"、首行升格排除中文序号、`official_host_allow_mode`、`user_facing_replacements_mode`、`--stage` 未登记值不再静默、Markdown 引用块剥前缀。
+  7. **测试卫生**：上游测试设 `sys.dont_write_bytecode`，跑完不再在 `scripts/` 留 `__pycache__`，随后 `check_release` 不再假失败。
+- **未继承**：`check_release.py` 是仓库侧工具、不入包，本次未替换。
+
+### 产品侧适配
+
+- `SKILL.md`：步骤 5.5 补「表格必须挂在标题含事实/口径/数据的节下」；步骤 7 明确「五项一项都不能少」并说明退出码 15；步骤 8 补退出码 10–15 对照。
+- `reference/answer-and-report.md`：自检五项小节补齐全强制、退出码 13/12、角标严格模式的行为变化。
+- `tests/test_trust_fixes.py`：测试夹具自检从 2 项补到 5 项（顺应齐全强制）；失败断言由统一的 `exit 1` 改为对应的细分退出码（14/11）；两个只交部分自检项的用例显式设 `require_complete=false` 以聚焦被测语义；`pending` 用例改为断言"不拦 + 已计入"，不再锁定上游已调整的文案。
+
+### 测试
+
+- **自有全量 318 项全过**（unittest 形态 159 + 独立脚本形态 159）。**注意**：`tests/` 有两种形态，`python3 -m unittest discover -s tests` 只覆盖 unittest 类（6 个文件），**扫不到**沿用上游 `check()` 风格的独立脚本（5 个文件：`test_build_report_input` / `test_config_features` / `test_run_paths` / `test_two_track` / `test_universal_input`）。1.0.6 首轮送审即因只跑前者而误报「159 项全过」，实际 3 个独立脚本文件失败（详见下方「首轮审核整改」）。
+- 新增 `tests/run_all_tests.py` 作为**唯一全量入口**：两段都跑、0 失败才返回 0，避免再次漏检。
+- 上游内核套件 **297 项全过**（1.0.2 为 148 项）：`test_two_track` 76 / `test_config_contract` 57 / `test_universal_input` 30 / `test_citation_edges` 28 / `test_build_report_input` 26 / `test_config_features` 23 / `test_research_notes` 23 / `test_table_escape` 16 / `test_release_order` 11 / `test_run_paths` 7。
+- 内核一致性守门 `test_kernel_five_files_match_upstream` 通过（比对上游 1.0.3）。
+
+### 首轮审核整改（2026-12-03）
+
+审核结论：有条件通过（1 项阻断级条件）。条件为「申报自有 159 项全过与实测不符」——`test_two_track.py` 8 项 FAIL、`test_universal_input.py` 2 项 FAIL、`test_config_features.py` exit 15，根因是测试夹具未适配内核 1.0.3 的 D3 自检齐全硬闸。**审核判断属实，本轮申报确有疏漏**（只跑 unittest discover，漏跑 5 个独立脚本中的 3 个）。整改：
+
+- `test_two_track.py`：`verify()` 增加 `require_complete` 参数并**默认关闭**（单个用例只交 1–2 项，聚焦被测语义）；原「总数只算白名单键 = 2」改为 1.0.3 语义「总数按配置应有项数 = 5」并新增「实际收到项数」「项」独立计数；散落的 6 处直接 `compute_verification` 调用改走 `verify()`；渲染段断言随 1.0.3 文案更新（分母 5、`N/5 项已执行`、`未执行`）；**新增 11 项自检齐全硬闸专项断言**（缺项判 incomplete / 点名缺项 / 退出码 15 / 五项齐通过 / pending 不算未执行 / 整份缺失判 missing）。62 → **73 项**。
+- `test_universal_input.py`：结构核验与渲染两段在注册期临时关掉齐全校验（测结构，不测齐全），事后还原；30 项全过。
+- `test_config_features.py`：`make_payload()` 默认带齐五项自检（贴近真实调用），7 处渲染不再撞硬闸；23 项全过。
+- 新增 `tests/run_all_tests.py`：两段全量入口，标注「`unittest discover` 扫不到独立脚本」这一坑。
+- 复核结果：自有 **318 项全过**（159 + 159）、上游 297 项全过、内核 5 件对上游 1.0.3 逐字节一致、打包可复现 exit 0。
+
+### 状态
+
+- **2026-12-03 封版**。审核链：2026-12-03 初审「有条件通过」（1 条件：测试申报不实）→ 同日整改 → 同日**复审「通过（整改复核）」**，条件关闭、申报口径更正、包内容零改动。
+- 发布准据：SkillHub 包 SHA256 `182602fe74d8f1eb73ce94343349d043c95241ee35a2364042e4ee1f92c52466`（625,586 B / 38 文件）。
+- SkillHub 已过审可发布；**其他 10 个渠道待 1.0.6 发布后重建并单独送审**。
+
 ## v1.0.5（2026-11-25 开发，2026-11-27 提审；同日按审核条件整改送复审）
 
 ### 审核条件整改（2026-11-27，skill审核「有条件通过」两项条件）
@@ -12,8 +118,12 @@
 
 - **问题**：Windows 上 `python3` 是微软商店占位符，零输出零报错拿不到退出码；verify_claims（verdict 必须 pass）与 check_answer（退出码必须 0）成功路径全安静，"根本没执行"和"核验通过"输出一模一样，两轨门禁在 Windows 下整体失效，Agent 会直接渲染并交付未核验报告。
 - **SKILL.md 新增「命令约定（跨平台）」节**：Windows 改用 `python`/`py`；闸门判据 = 退出码 0 且输出（stdout/stderr 合并）含 `[GATE-PASS]`；本节覆盖全部 reference 文档命令。step1 初始化与 step7 强制闸门措辞同步。
-- **13 个工作流脚本成功出口加 `[GATE-PASS]` 标记**（打 stderr，不破坏 JSON stdout 消费）：initialize、legal_search、question_profile、source_cards、merge_search_results、websearch_convert、calc_period、calc_legal、verify_claims、check_answer、render_trace_html、deliver_outputs（probe 与交付两个成功出口）、check_release；失败路径维持 stderr + 非 0 退出码不变。不全局改写 python3（macOS/Linux 无 python 别名），不加解释器探测脚本。
-- **状态**：2026-11-27 已提审（skill审核：有条件通过，2 条件已整改送复审）；未封版、未发布、未合并资产库 main。
+- **12 个工作流脚本成功出口加 `[GATE-PASS]` 标记**（打 stderr，不破坏 JSON stdout 消费）：initialize、legal_search、question_profile、source_cards、merge_search_results、websearch_convert、calc_period、calc_legal、verify_claims、check_answer、deliver_outputs（probe 与交付两个成功出口）、check_release（仓库侧，不入包）；失败路径维持 stderr + 非 0 退出码不变。不全局改写 python3（macOS/Linux 无 python 别名），不加解释器探测脚本。
+  > 注：开发时曾列 13 个（含 `render_trace_html.py`），审核条件 1 要求撤回该文件的标记以维持与上游逐字节同源，故实装为 12 个（包内 11 个）。
+- **状态**：**2026-12-01 封版（Dylan 决定）**。审核：2026-11-27 首轮有条件通过（2 条件：内核 +1 行申报不实、台账编号随包），整改后复审通过 0 条件 0 阻断。
+  - 发布实况（2026-12-01 逐通道只读核实）：虾评 1.0.5（trial，2026-12-11 到期）、ModelScope 1.0.5、skills.sh/GitHub 1.0.5（commit `a04c4d6`）、SCNet 1.0.5（commit `737b4cd`，仍 private）、联想 1.0.5 已推送（appId `202611111027326735`，审核结果待确认，平台检索暂未见收录）。
+  - **未发布**：SkillHub（平台当前 1.0.4，待手动上传）、WorkBuddy / MaaS / 小红书 / 百度DuMate（用户手动）、ca-sme（无上传入口）；ClawHub 只打包不发布。
+  - 资产库 main 已含本版母版与产品文档。
 
 ## v1.0.4（2026-11-25，已封版发布）
 
