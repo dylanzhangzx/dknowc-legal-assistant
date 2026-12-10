@@ -1,5 +1,30 @@
 # 变更记录
 
+## 未发版（2026-12-10，开发线：报告内核 1.0.5 → 1.0.6 ＋ initialize 契约 v2）
+
+### 内核继承（渲染内核 1.0.5 → 1.0.6）
+
+- 5 个内核文件整体替换为上游 1.0.6，`cmp` 5/5 SAME；**本版只有 `render_trace_html.py` 有内容变化**（208,050 B → 211,831 B；SHA `71669442…b1b967` → `0bf6ffad…6374112`），其余 4 个与 1.0.5 逐字节相同（SHA 见 `--contract` 的 `scripts_sha256`）。
+- 拷入位置：母版 `dknowc-legal-assistant/scripts/` ＋ **11 个渠道目录** `public/<渠道>/dknowc-legal-assistant/scripts/`（共 12 份，5/5 全 SAME）。
+- 1.0.6 两条用户可见修复：**DW-0254** 段落级「匹配等级」渲染（`S 匹配`／`I 包含匹配`／`P 部分匹配`／`R 相关`；取值无法识别时一律不渲染，不参与排序与判定）；**DW-0134** 报告头徽标补 pending 数（`已核验` → `已核验（N 项待复核）`，pending 仍不拦交付）。
+- `--contract`：`kernel_version` 1.0.5 → **1.0.6**；`compat.since` 仍 **1.0.5**（本版无默认值／退出码／配置变化，`defaults_changed` 与 `exit_code_meaning_changed` 均为 `[]`；不要为「对齐」去改 `since`）。
+- 判定／退出码／配置／Key 读取顺序**零变化**；报告体积：同一黄金样例 1.0.5 115,497 B → 1.0.6 117,809 B（+2.0%，主要是等级徽标）。
+- 校验：黄金样例双版本渲染，归一化「CSS 块／等级徽标／pending 文案／时间戳」后两份 HTML **逐字节一致**（无第⑤类差异）。
+
+### initialize 契约 v2（DW-0253 / A 方案，2026-12-10）
+
+- **G-0**：`[GATE-PASS]` 打标条件＝脚本成功执行（exit 0）即打，不论 `ready`／`search_ready`；标记流维持 **stderr**（契约 D-2：不迁回 stdout）；文案统一为 `[GATE-PASS] initialize: 执行完成`（刻意不写「环境就绪」）。
+- **G-1**：未知参数／位置参数 → stderr `错误：未知参数 …` ＋ **exit 2**，不输出 JSON、不打标记。
+- **G-2**：`registration_ready` 语义保持（node 可用 ∧ `register_key.mjs` 存在），只作环境提示、不进 `blocking_issues`、不影响 `ready`；补测试断言防回退。
+- **13 个必选键补齐**：新增 `search_blocking_issues`、`gate_pass`；`api_key_source` 取值 `keyfile` → `key_file`；`ready`（基础链路，与有没有 Key 无关）与 `search_ready`（检索链路）拆开——缺 Key 时 `ready=true`、`search_ready=false`，用户可见行为不变（键名归位）。
+- 同步：`SKILL.md` 判据文案（检索看 `search_ready`、未知参数 exit 2）；`channels/workbuddy.json` 的 initialize 注入锚点改锚 `"search_ready": search_ready,`、`delivery_mode` 判据改用 `search_ready`；新增 `tests/test_initialize_contract.py`（12 项）并登记进 `run_all_tests.py`。
+
+### 验证与发布状态
+
+- 全量测试：**354 项通过 / 0 失败**（`tests/run_all_tests.py`：unittest 171 ＋ 独立脚本 183）；含内核一致性守门——此前因上游先升 1.0.6 而红的 `test_kernel_five_files_match_upstream` **已转为通过**。
+- `--contract` 的 5 个 `scripts_sha256` 与上游 1.0.6 一致；与包内容等价的模拟树跑 `check_release` → `[GATE-PASS]`（先 `rm -rf scripts/__pycache__`）。
+- **渠道包未重打**：`package/` 与 `public/lenovo/**/dist` 内仍是 1.0.8（内核 1.0.5）的已发布／已审包，SHA 未变；重打须升版（建议 1.0.9）后走送审。当前 `public/<渠道>` 源码树已领先于 1.0.8 包，属开发态，**对外前必须重打包**。
+
 ## v1.0.8（2026-12-08，继承上游内核 dk-trace-report 1.0.5 ＋ 清空官方信源白名单）
 
 ### 内核整体继承（渲染内核 1.0.4 → 1.0.5）
@@ -25,7 +50,9 @@
 
 ### 验证
 
-- 自有全量测试：**320 项全过 / 0 失败**（`tests/run_all_tests.py`；较 1.0.7 的 318 项 +2，见下条）；内核一致性守门通过（比对上游 1.0.5）。
+- 自有全量测试：**342 项全过 / 0 失败**（`tests/run_all_tests.py`：unittest 159 + 独立脚本 183）；内核一致性守门通过（比对上游 1.0.5）。
+  - **口径更正（2026-12-08 审核观察 1）**：此前申报的 320 项是**少算**——`tests/run_all_tests.py` 的独立脚本清单硬编码了 5 个文件，漏掉 `test_register_key_channel.py`（22 项）。320 = 159 + 161（5 脚本）；补齐后的真数是 159 + 183（6 脚本）= **342**。审核线实跑 341 = 183 + 158（其隔离副本里 1 项 unittest 未计入），差 21 = 漏跑的 22 项 − 那 1 项。
+  - **已修**：`run_all_tests.py` 补全清单，并新增 `assert_test_inventory()` 强制校验——`tests/` 下任何 `test_*.py` 未登记进 `SCRIPT_TESTS` / `UNITTEST_FILES` 时**直接报错退出**，不再静默漏跑。
 - **随内核语义修正更新了 3 处测试断言**（产品侧测试夹具，非内核改动）：原先断言「香港积金局域名/机构名默认判官方」，1.0.5 起属地专名移出内核正则、默认白名单清空 → 改为断言「默认不判官方」，并新增「显式配 `official_host_allow`/`official_org_allow` 后判官方」的用例（`tests/test_trust_fixes.py`、`tests/test_two_track.py`，净 +2 项）。这是有意行为修正的配套，不是放宽断言。
 - 真实输入渲染一次：报告内 `mpfa`、「官方信源白名单」、「生效策略」**均 0 命中**；图表章节、核验单五项、角标绑定均正常。
 - `--check-only --all`：**11/11 通过**（确认母版 H1 修复未被换内核破坏）；`check_release`：包内 `[GATE-PASS]`。
