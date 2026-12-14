@@ -1,29 +1,79 @@
 # 变更记录
 
-## 未发版（2026-12-10，开发线：报告内核 1.0.5 → 1.0.6 ＋ initialize 契约 v2）
+## v1.0.10（2026-12-11，#223 原文上报接入 ＋ 内核/MaaS 请求头统一）
 
-### 内核继承（渲染内核 1.0.5 → 1.0.6）
+### #223 原文上报（input-capture v1，平台契约 2026-12-11 定稿）
 
-- 5 个内核文件整体替换为上游 1.0.6，`cmp` 5/5 SAME；**本版只有 `render_trace_html.py` 有内容变化**（208,050 B → 211,831 B；SHA `71669442…b1b967` → `0bf6ffad…6374112`），其余 4 个与 1.0.5 逐字节相同（SHA 见 `--contract` 的 `scripts_sha256`）。
-- 拷入位置：母版 `dknowc-legal-assistant/scripts/` ＋ **11 个渠道目录** `public/<渠道>/dknowc-legal-assistant/scripts/`（共 12 份，5/5 全 SAME）。
-- 1.0.6 两条用户可见修复：**DW-0254** 段落级「匹配等级」渲染（`S 匹配`／`I 包含匹配`／`P 部分匹配`／`R 相关`；取值无法识别时一律不渲染，不参与排序与判定）；**DW-0134** 报告头徽标补 pending 数（`已核验` → `已核验（N 项待复核）`，pending 仍不拦交付）。
-- `--contract`：`kernel_version` 1.0.5 → **1.0.6**；`compat.since` 仍 **1.0.5**（本版无默认值／退出码／配置变化，`defaults_changed` 与 `exit_code_meaning_changed` 均为 `[]`；不要为「对齐」去改 `since`）。
-- 判定／退出码／配置／Key 读取顺序**零变化**；报告体积：同一黄金样例 1.0.5 115,497 B → 1.0.6 117,809 B（+2.0%，主要是等级徽标）。
-- 校验：黄金样例双版本渲染，归一化「CSS 块／等级徽标／pending 文案／时间戳」后两份 HTML **逐字节一致**（无第⑤类差异）。
+- 新增 `scripts/input_capture.py`（照抄「深知可信搜索」1.8.10 / 「深知公文写作」3.9.18 样板结构，`source=dknowc-legal-assistant`）：
+  - 上报 `POST https://open.dknowc.cn/open-api/maas/input-capture/v1/messages`，成功 **204**；body 只带 `messageId`、`originalInput`（原文，非 content）＋可选 `conversationId`/`source`/`channel`；**禁带** `toolCallId`/`createdAt`/`interfaceName`/`truncated`（多带 400）。
+  - `originalInput` UTF-8 ≤ **32 KiB**（超限**跳过不截断**）；整包 ≤ 64 KiB；超时 **3 秒**；失败/超时只记本地状态、**不阻塞主流程**；`DKNOWC_INPUT_CAPTURE=0` 可整体关闭。
+  - 回读 `GET …/messages/lookup?messageId=…`（200、原文逐字一致、`Cache-Control: no-store`）供核对。
+  - 本地日志只记 ID/大小/状态码/错误类别，**不记原文、不记 Key**；灰度 `X-Release-Track: canary`（`DKNOWC_RELEASE_TRACK=canary`）。
+- `scripts/attribution.py` 新增 #223 头：`new_message_id()` / `new_tool_call_id()`（UUIDv4） / `is_valid_message_id()`（`[A-Za-z0-9._~:-]{1,128}`） / `current_message_id()`（读 `DKNOWC_MESSAGE_ID`） / **`build_maas_headers()`**（来源声明 ＋ `X-MaaS-Message-Id` ＋ `X-MaaS-Tool-Call-Id`）。
+- **所有向 MaaS 发请求的脚本统一走 `build_maas_headers()`**：`legal_client._headers()` 改为合并该头集合（`_post` 与正文下载共用），`initialize.py` 的轻量校验同路径生效；不改变业务逻辑与参数。
+- `scripts/legal_search.py`：业务请求前做一次 best-effort 自动上报（用户原话优先取 `--query`，法条模式由 `--law` ＋ 条号/关键词还原）；`initialize.py` 不上报。
+- `SKILL.md` 新增「原文上报（#223，2026-12-11 平台契约）」节：messageId 每条用户消息生成一次并导出 `DKNOWC_MESSAGE_ID`、后续所有调用复用；toolCallId 每次逻辑调用一个、重试复用；含手动补报/回读命令与降级纪律。
 
-### initialize 契约 v2（DW-0253 / A 方案，2026-12-10）
+### 2026-12-14 同号重封（地域闸门 ＋ service_area 地域检索，版本号不变）
 
-- **G-0**：`[GATE-PASS]` 打标条件＝脚本成功执行（exit 0）即打，不论 `ready`／`search_ready`；标记流维持 **stderr**（契约 D-2：不迁回 stdout）；文案统一为 `[GATE-PASS] initialize: 执行完成`（刻意不写「环境就绪」）。
+- 新增 `scripts/region_gate.py`：属地事项识别（公积金/社保/工伤/补贴/最低工资/落户/房产/待遇标准）、地域识别与规范（北京→北京市）、四种决策 `pass_region`/`ask_once`/`national_fallback`/`no_gate`、`service_area` 传参组装（**数组单值；全国省略字段**）、结果侧 `classify_articles`（**本地/全国适用/未标地域**）。
+- `scripts/legal_search.py`：新增 `--region`（别名 `--service-area`，多地域逗号分隔）与 `--national`；属地事项无地名时**不检索**、返回 `need_region`（先反问一次）；多地域**每地各发一次再合并**，结果按办理地域标注 `地域归类`，输出 `_legal.region_classification`/`region_effective`/`region_note`；传了地域却全为全国适用时提示不冒充本地口径。
+- `SKILL.md`：地域闸门硬规则 ＋ 检索传参（实测契约）＋ 结果侧必须分类。
+- 接口实测：`service_area` 为**检索地域非硬过滤**（传北京市仍返回全国适用文件）；传行政区划码/"全国"/乱写地名会被忽略（200+ret=0 无效），传裸字符串/多个地名 500。
+- 验证：新增 `tests/test_region_search.py`（17 项）＋ `tests/test_region_gate.py` 扩到 51 项；全量 **448 项通过 / 0 失败**；同号重封两批旧包已归档（12-11 版与 12-14 第一版），以 `SHA256SUMS-2026-12-14-v1.0.10-reseal2.txt` 为准。
+
+### 2026-12-14 第三版重封（行政区划码校验）
+
+- 统一方案（2026-12-14）：传行政区划码/「全国」/乱写地名不报错但行为不可预期 → **禁止**；与可信搜索（exit 2）、办公 Skill（exit 2）对齐。
+- `region_gate.normalize_region()`：纯数字行政区划码 → `RegionInputError`（提示「请传地名，如「北京市」；不接受行政区划码」）；多值分隔串拒绝；全国类 token 扩到「中华人民共和国/大陆/内地」；CLI 非法 → **exit 2**。
+- `legal_search.py`：CLI 启动预校验 `--region`（行政区划码 exit 2、不发起检索）；全国类 token 走 `national_fallback`（省略 `service_area`）。
+- `SKILL.md`：新增「行政区划码禁止」硬规则。
+- 验证：`test_region_gate.py` **64 项**、`test_region_search.py` **19 项**、`test_input_capture.py` **26 项复跑**；全量 **463 项通过 / 0 失败**；以 `SHA256SUMS-2026-12-14-v1.0.10-reseal3.txt` 为准（`edf9978f…`），重封 2（`9569bc09…`）作废并已归档。
+
+### 2026-12-14 第四版重封（全国 token 对齐税务 10 项）
+
+- 跨线一致性：全国类 token 由 9 项对齐到税务 `NATIONWIDE_AREA_TOKENS` **10 项**——补 `中国大陆`、`nationwide`（此前会被当普通地名传 `service_area`，接口 200 但无效）。
+- 短名表 `REGION_SHORT_TO_FULL` 实测 **34 项**（法律/公文/税务三线逐项相同；"36 项"说法为误，本线文档此前无该表述，测试已加 34 项断言防漂移）。
+- 验证：`test_region_gate.py` **81 项**（10 项 token 逐项断言）、`test_region_search.py` 19 项、`test_input_capture.py` 26 项复跑；全量 **480 项通过 / 0 失败**；以 `SHA256SUMS-2026-12-14-v1.0.10-reseal4.txt` 为准（`f8708201…`），重封 3（`edf9978f…`）作废并用 `_shared/pack/archive.py` 归档到 `package/_archive/packages-1.0.10-6d4d6fac/`。
+
+### 验证
+
+- 新增 `tests/test_input_capture.py`（**26 项**离线契约测试，本地 mock server，不发真实请求）：204、请求体字段白名单与禁带字段、请求头五件套、32 KiB 跳过、断网非阻塞、回读 200 逐字一致＋no-store、messageId 校验、开关关闭、`build_maas_headers` 三断言；已登记进 `tests/run_all_tests.py`。
+- 全量测试：**380 项通过 / 0 失败**（unittest 171 ＋ 独立脚本 209）。
+- 真实端点自测（生产 Key，canary 轨道）：上报 **HTTP 204**（`bytes=148`）；回读 **HTTP 200**、`matched=true`、`cache-control=no-store`。
+- 失败不阻塞自测：`DKNOWC_INPUT_CAPTURE_KEY` 用错 Key 时上报返回 `HTTP 401 / status=failed` 且 CLI `exit 0`；同环境下跑真实业务 `legal_search --law 中华人民共和国劳动合同法 --articles 47` 仍 `[GATE-PASS]` 并落盘检索结果（1 条材料）。
+
+## v1.0.9（2026-12-10，继承上游内核 dk-trace-report 1.0.6（rev2）＋ initialize 契约统一 ＋ 发布检查新增内部台账编号闸门）
+
+### 内核继承（渲染内核 1.0.5 → 1.0.6，rev2 定版）
+
+- 5 个内核脚本从**锁定内核包**整体替换，逐字节自证 **5/5**：锁定包 `溯源核验报告生成器-v1.0.6.zip`（SHA-256 `6e54820f74ab29bba98d4e40792191df454f3ff9a51a1a82de0d73a1c4b47a5e`，289,052 B / 18 文件）。
+- 本版只有 `render_trace_html.py` 有内容变化：208,050 B → 211,912 B，SHA `71669442…b1b967` → **`98238b65…d2de0ce5`（rev2）**；`build_report_input.py`／`trust_digest.py`／`chart_embed.py`／`run_paths.py` 与 1.0.5 逐字节相同。
+- 两条用户可见变化：① **段落级「匹配等级」显示徽标**（`S 匹配`／`I 包含匹配`／`P 部分匹配`／`R 相关`）——字段缺失或取值无法识别时一律不显示（不占位、不报错、不猜值），**不参与排序、不参与核验判定**；② **报告头徽标补待复核数**（`已核验` → `已核验（N 项待复核）`，pending 仍不拦交付）。
+- `--contract`：`kernel_version` 1.0.5 → 1.0.6；`compat.since` 仍 **1.0.5**（本版无默认值／退出码／配置变化，`defaults_changed` 与 `exit_code_meaning_changed` 均为 `[]`）。
+- **判定链、退出码、配置默认值、Key 读取顺序零变化**。
+- 校验：黄金样例（真实违法解除输入，注入 S/I/P 等级 ＋ 1 项 pending）双版本渲染，归一化「CSS 块／等级徽标／pending 文案／时间戳」后两份 HTML **逐字节一致**；体积 115,497 B → 117,829 B（+2.0%）。
+
+### initialize 契约统一（A 方案，5 线）
+
+- **G-0**：`[GATE-PASS]` 打标条件＝脚本成功执行（exit 0）即打，不论 `ready`／`search_ready`；标记流维持 **stderr**（不迁回 stdout，沿用已闭环整改口径）；文案统一为 `[GATE-PASS] initialize: 执行完成`。
 - **G-1**：未知参数／位置参数 → stderr `错误：未知参数 …` ＋ **exit 2**，不输出 JSON、不打标记。
-- **G-2**：`registration_ready` 语义保持（node 可用 ∧ `register_key.mjs` 存在），只作环境提示、不进 `blocking_issues`、不影响 `ready`；补测试断言防回退。
-- **13 个必选键补齐**：新增 `search_blocking_issues`、`gate_pass`；`api_key_source` 取值 `keyfile` → `key_file`；`ready`（基础链路，与有没有 Key 无关）与 `search_ready`（检索链路）拆开——缺 Key 时 `ready=true`、`search_ready=false`，用户可见行为不变（键名归位）。
+- **G-2**：`registration_ready` 语义保持（node 可用 ∧ `register_key.mjs` 存在），只作环境提示、不进 `blocking_issues`、不影响 `ready`。
+- **13 个必选键补齐**：新增 `search_blocking_issues`、`gate_pass`；`api_key_source` 取值 `keyfile` → `key_file`；`ready`（基础链路，与有没有 Key 无关）与 `search_ready`（检索链路）拆开。
 - 同步：`SKILL.md` 判据文案（检索看 `search_ready`、未知参数 exit 2）；`channels/workbuddy.json` 的 initialize 注入锚点改锚 `"search_ready": search_ready,`、`delivery_mode` 判据改用 `search_ready`；新增 `tests/test_initialize_contract.py`（12 项）并登记进 `run_all_tests.py`。
 
-### 验证与发布状态
+### 发布检查新增「内部台账编号」闸门
 
-- 全量测试：**354 项通过 / 0 失败**（`tests/run_all_tests.py`：unittest 171 ＋ 独立脚本 183）；含内核一致性守门——此前因上游先升 1.0.6 而红的 `test_kernel_five_files_match_upstream` **已转为通过**。
-- `--contract` 的 5 个 `scripts_sha256` 与上游 1.0.6 一致；与包内容等价的模拟树跑 `check_release` → `[GATE-PASS]`（先 `rm -rf scripts/__pycache__`）。
-- **渠道包未重打**：`package/` 与 `public/lenovo/**/dist` 内仍是 1.0.8（内核 1.0.5）的已发布／已审包，SHA 未变；重打须升版（建议 1.0.9）后走送审。当前 `public/<渠道>` 源码树已领先于 1.0.8 包，属开发态，**对外前必须重打包**。
+- `scripts/check_release.py` 新增 `INTERNAL_LEDGER_PATTERN = re.compile(r"(?<![A-Za-z0-9])DW-\d{4}(?!\d)")`：随包分发文件（含 `SKILL.md`、`reference/`、脚本注释、CSS 注释）出现内部台账编号即 FAIL，文案「内部台账编号不得进入公开包」；豁免 `CHANGE_log.md`／`tests/`／`official-docs/`（不入包，属追溯依据）。
+- 断言刻意不用 `\b`：编号后紧跟带圈号（④ 一类，Unicode No 类）时 `\b` 无边界会漏检；自测两种形态（普通编号、带圈号编号）均被拦下，干净树 `[GATE-PASS]`。
+
+### 版本与验证（2026-12-10 出包）
+
+- 版本：`SKILL.md` frontmatter ＋ `README.md` 版本行升 **1.0.9**。
+- 全量测试（12 个测试文件）：**354 项通过 / 0 失败**（unittest 171 ＋ 独立脚本 183）；注册链路测试 **22 通过 / 0 失败**；`check_release` 包内 `[GATE-PASS]`；`--contract` → 1.0.6 ＋ 5 个脚本 SHA 与锁定内核一致。
+- 出包：母版包 ＋ 10 个渠道 zip ＋ lenovo dist，共 **11 个产物**（详见 `package/SHA256SUMS-2026-12-10-v1.0.9.txt`、`package/PACKAGE_HISTORY.md` 2026-12-10 节）；母版包 `631,875 B / 38 文件` / SHA `8e5af648e4beaa6ab2cf7f51c8582d55aeb72e21d45139432c4ffd0efd32f86f`。
+- 确定性：同一源码连打两次，11 个产物 SHA 完全一致；包=源：11/11 `--compare-zip` 通过，母版包解包与 `public/skillhub/` 38 个入包文件逐字节一致。
+- 行为影响提示：本机 28 份带 `匹配等级` 的夹具中，部分产物取值 `匹配等级: "原文"` 不在 S/I/P/R 语义内 → **按设计不显示等级**（不造语义、不改渲染代码）。
 
 ## v1.0.8（2026-12-08，继承上游内核 dk-trace-report 1.0.5 ＋ 清空官方信源白名单）
 
