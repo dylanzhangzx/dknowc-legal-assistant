@@ -255,7 +255,10 @@ def build_cards(payload: Any, question_jurisdiction: str = "", as_of: str = "") 
         as_of_iso = _norm_date(as_of)
         is_expired = bool(expired_iso and as_of_iso and expired_iso < as_of_iso)
         cards.append({
+            # id 仍取编号/角标（渲染器按它做角标绑定）；article_id 是**证据指纹的稳定身份**（文章Id），
+            # 与合并顺序/重编号无关（1.0.7 指纹：有 URL 用 URL，无 URL 回落 article_id）。
             "id": str(item.get("编号") or item.get("文章Id") or f"s{idx}"),
+            "article_id": str(item.get("文章Id") or item.get("article_id") or ""),
             "title": _first(item, "文章标题", "标题"),
             "issuer": _first(item, "发布或实施机构", "发布机关"),
             "jurisdiction": jurisdiction,

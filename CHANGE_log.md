@@ -1,5 +1,24 @@
 # 变更记录
 
+## v1.0.11（2026-12-15，继承内核 dk-trace-report 1.0.7（rev6）＋ 证据身份硬化）
+
+### 内核继承（1.0.6 rev2 → 1.0.7 rev6）
+
+- 5 个内核脚本从**锁定内核包**整体替换，逐字节自证 5/5：锁包 SHA-256 `dfaab5902bade0016ede1d131e26ec19435eb6547c54a4df7ee94989d5cba92a`（293,356 B / 18 文件）。
+- 1.0.7 关键变化：① **R-5 修复**——页眉「正文实际引用 N 处」改为**页面实际可见角标数**（法律实测旧版 42/33 → 本版 33/33）；② 证据指纹改「**URL 优先，无 URL 回落真实 文章Id**」，渲染侧 `source_from_article()` 采集 `article_id=文章Id`、`id` 仅用于角标展示；③ `build_report_input` 透传 `文章Id`；④ `canonical_answer` 首尾空白归一；⑤ 输出 `<script id="citation-map">`（输入编号→报告编号）。
+- `--contract`：`kernel_version` 1.0.6 → 1.0.7；`compat.since` 仍 1.0.5（无默认值/退出码变化）。
+
+### 证据身份硬化（#17 / A4）
+
+- `scripts/source_cards.py`：材料卡新增 `article_id = 文章Id`（**证据指纹的稳定身份**）；`id/编号` 保留给角标绑定与展示，两者并存不互相覆盖。
+- 效果（实测）：同一批材料**打乱顺序/重编号后指纹不变**；换掉文章（文章Id 变）指纹必变；**无 URL 材料**场景 rev6 渲染 `rc=0`、`stale_reason=''`（旧 rev4 该场景 rc=14）。
+- 业务侧仍直接 `import` 内核 `trust_digest`，无复刻实现。
+
+### 验证
+
+- 新增 `tests/test_evidence_identity.py`（无 URL 换序指纹不变 / 换文章必变 / url 优先 / 顺序无关 / source_cards 输出 article_id）。
+- 联验按 `_shared/内核1.0.7-各线联验清单.md`（rev6 版）执行：A4 无 URL 场景通过、R-5 复测 33/33；其余沿用 rev4 已验结论（rev6 未回退）。
+
 ## v1.0.10（2026-12-11，#223 原文上报接入 ＋ 内核/MaaS 请求头统一）
 
 ### #223 原文上报（input-capture v1，平台契约 2026-12-11 定稿）
@@ -35,6 +54,12 @@
 - 跨线一致性：全国类 token 由 9 项对齐到税务 `NATIONWIDE_AREA_TOKENS` **10 项**——补 `中国大陆`、`nationwide`（此前会被当普通地名传 `service_area`，接口 200 但无效）。
 - 短名表 `REGION_SHORT_TO_FULL` 实测 **34 项**（法律/公文/税务三线逐项相同；"36 项"说法为误，本线文档此前无该表述，测试已加 34 项断言防漂移）。
 - 验证：`test_region_gate.py` **81 项**（10 项 token 逐项断言）、`test_region_search.py` 19 项、`test_input_capture.py` 26 项复跑；全量 **480 项通过 / 0 失败**；以 `SHA256SUMS-2026-12-14-v1.0.10-reseal4.txt` 为准（`f8708201…`），重封 3（`edf9978f…`）作废并用 `_shared/pack/archive.py` 归档到 `package/_archive/packages-1.0.10-6d4d6fac/`。
+
+### 2026-12-14 第五版重封（非法地名格式校验）
+
+- 审核实测第四版 `--region abc` **原样透传**（`pass_region ['abc']`）：此前只校验纯数字与多值，**未校验非中文/乱码格式**；第三版回报"abc → exit 2"的说法不成立，本版补齐。
+- `region_gate.normalize_region()` 增加规范中文地名校验 `^[\u4e00-\u9fa5]{2,20}$`：`abc`/`xyz`/`abc市` → `RegionInputError`「地域格式不可识别：…（请传规范中文地名，如「北京市」）」，CLI 与 `legal_search --region` 均 **exit 2** 且不发起检索；`nationwide` 大小写均按全国。
+- 验证：`test_region_gate.py` **90 项**、`test_region_search.py` **21 项**、`test_input_capture.py` 26 项复跑；全量 **491 项通过 / 0 失败**；以 `SHA256SUMS-2026-12-14-v1.0.10-reseal5.txt` 为准（`656e826b…`），重封 4（`f8708201…`）作废并归档到 `package/_archive/packages-1.0.10-4fcb5404/`。
 
 ### 验证
 
