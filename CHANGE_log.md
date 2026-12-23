@@ -1,5 +1,35 @@
 # 变更记录
 
+## v1.0.12（2026-12-23 同号重封 3：DW-0468 地域校验修复 ＋ 内核 1.0.9）
+
+> 接 2026-12-18 的 1.0.12 合并版（尚未过审/发布，同号重封）。本版新增两项：
+> **① DW-0468 修复**：`scripts/region_gate.py` 的 `decide()` 把 `raw_explicit / explicit_national / explicit = normalize_region(...)` 三行移到 `if not is_local: return` **之前** → 纯法条问句传 `--region 110000` / `abc市` 也先被拒（**exit 2**）；合法地域的纯法条问句仍 `no_gate`；属地问句行为不变。`tests/test_region_gate.py` 新增 6 项回归（共 96 项）。
+> **② 内核 1.0.7→1.0.9**（1.0.8 的 S9 + 1.0.9 的 DW-0489）：锁包 `f00dd71a784c6d553e6668df88c2a0d49340531cd79cc4f7d7ee647ac17dbd13`（295,286 B / 18 文件）；5 脚本 `cmp` 5/5（仅 `render_trace_html.py` 变 `cfd58626119f…`）；`--contract` → kernel_version 1.0.9；`has_checkable_element` 收紧自检证据越界（集合外 `[n]` 直接 evidence_missing）。`compat.since` 仍 1.0.5。
+> 其余（S6 清 TODO、性能优化 15:16 版、渠道内容统一、github 更名、WorkBuddy 无 Key 规则）沿用 12-18 合并版与 12-19 github 版。
+
+## v1.0.12（2026-12-18，合并版：S6 TODO 清理 ＋ 性能优化 15:16 版 ＋ 内核 1.0.8 S9）
+
+> 张子玄 2026-12-18 决定：把原 1.0.12（S6＋性能）与 1.0.13（内核 1.0.8）**合并为一个版本号 1.0.12**（接在已发布 1.0.11 之后）；原 1.0.13 不再单列。本版 = 1.0.11 + 以下全部改动。
+
+### 一、内核 1.0.7 → 1.0.8（S9 输出路径收敛）
+
+- 5 个内核脚本从 1.0.8 锁包（SHA `bc00e98047f160d37415553ffb857ca748b289b71c2079cae21baeddd1f1e31e`，294,553 B / 18 文件）整体替换；`--contract` → kernel_version 1.0.8，`scripts_sha256` 5 值与升级包表一致。
+- 唯一行为变化：`--output` 不得写到 run 目录之外（有 `--run` 时只允许 run 内；无 `--run` 时只允许 cwd 内）；越界 exit 2、不建目录不写文件。`--run … --output 相对名` 不变；输入路径未动。
+- 文档同型句改口径：输出不得写到 run 目录之外（含 Skill 安装目录）。
+
+### 二、S6 整改（清 TODO）
+
+- `scripts/region_gate.py`：清除两处 `TODO`（模块说明 + `api_region_param` 注释），改为已实测确认的接口约定：JSON body `service_area`，数组、单值规范中文地名；全国省略；区划码/「全国」/乱写无效，裸串/多地名 500。**只改注释/说明，逻辑零改动**。
+
+### 三、性能优化（15:16 版，已验证：T1 232→96 s / T2 733→239 s / T3 446→254 s；498 项测试通过）
+
+- 新增 `scripts/search_batch.py`：同题独立检索并行（`--jobs` 默认 3）+ 按 args 去重 + 汇总耗时/失败。
+- 新增 `scripts/check_all.py`：一次跑完 verify_claims + check_answer + 自检结构，统一 issues/fix_hints（判据不变；不含额外 gate）。
+- `scripts/question_profile.py`：法条题 `requested` 兜底；城市短名表（深圳→深圳市等）；entities 兜底；纯法条题 jurisdiction 默认「全国」。
+- `scripts/deliver_outputs.py`：从 `--run` 路径自动反推 WorkBuddy 工作区（并发不再因歧义要求 `--dest`）。
+- `SKILL.md`：并行/去重指引；`--law` 已取条后不再打 V2；第 7 步用 `check_all` 一次跑完；交付自动反推说明。
+（此前“轻量法条路径”“角标强制闸”经实测效果变差已回滚，不在包内。）
+
 ## v1.0.11（2026-12-15，继承内核 dk-trace-report 1.0.7（rev6）＋ 证据身份硬化）
 
 ### 内核继承（1.0.6 rev2 → 1.0.7 rev6）

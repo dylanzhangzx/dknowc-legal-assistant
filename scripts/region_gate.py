@@ -15,8 +15,9 @@
   python3 scripts/region_gate.py --question "…" --national          # 用户明确要全国口径
 
 输出 JSON：`action` ∈ `pass_region` / `ask_once` / `national_fallback` / `no_gate`。
-本脚本只做「判断与反问」，**不替业务请求传参**：MaaS 检索接口的地域字段名与值域
-尚未核实（接口线确认中），传参处留 TODO，不猜测字段名。
+本脚本只做「判断与反问」，**不替业务请求传参**。地域字段名与值域已于 2026-12-14 接口实测确认：
+JSON body 的 `service_area`，**数组、单值规范中文地名**（如 `["北京市"]`）；全国口径省略该字段；
+传区划码/「全国」/乱写地名会 200 但无效，传裸字符串或多地名会 500。
 """
 
 from __future__ import annotations
@@ -170,6 +171,12 @@ def decide(question: str, explicit_region: str = "", national: bool = False) -> 
     question = (question or "").strip()
     categories = classify_local_matters(question)
     is_local = bool(categories)
+    # 2026-12-23 修复：非法 --region 不论是否属地都必须先被拒绝（此前校验在 is_local 早退之后，
+    # 纯法条问句传 110000/abc市 会 exit 0 no_gate，与 SKILL 承诺不一致）。
+    raw_explicit = (explicit_region or "").strip()
+    explicit_national = bool(raw_explicit) and (raw_explicit in NATIONAL_REGION_VALUES
+                                                or raw_explicit.lower() == "nationwide")
+    explicit = normalize_region(raw_explicit) if raw_explicit else ""  # 行政区划码/乱码等抛 RegionInputError
     result = {
         "question": question,
         "is_local": is_local,
@@ -178,15 +185,11 @@ def decide(question: str, explicit_region: str = "", national: bool = False) -> 
         "action": "no_gate",
         "ask": None,
         "note": None,
-        "api_region_param": API_REGION_PARAM,  # TODO：待接口线确认字段名/值域
+        "api_region_param": API_REGION_PARAM,  # 2026-12-14 接口实测确认：JSON body 的 service_area（数组单值；全国省略）
     }
     if not is_local:
         return result
 
-    raw_explicit = (explicit_region or "").strip()
-    explicit_national = bool(raw_explicit) and (raw_explicit in NATIONAL_REGION_VALUES
-                                                or raw_explicit.lower() == "nationwide")
-    explicit = normalize_region(raw_explicit) if raw_explicit else ""  # 行政区划码等非法值抛 RegionInputError
     region = explicit or _extract_jurisdiction(question, "")
     wants_national = (national or explicit_national
                       or any(word in question for word in NATIONAL_WORDS))

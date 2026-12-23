@@ -19,7 +19,7 @@
   1-based 序号；答案角标 `[n]` 的 n 就用这个编号（渲染器优先读显式编号，不再依赖
   数组位置）。**写答案时读 `编号` 字段，不要按"某一路材料清单里的第几条"编号。**
 
-用法（输出统一写会话 run 目录，不写 Skill 安装目录）：
+用法（输出统一写会话 run 目录，**不得写到 run 目录之外** / 不写 Skill 安装目录）：
   python3 scripts/merge_search_results.py \
       --run ./runs/20261120-legal-01 \
       --input route1.json --search-key "政策依据路" \

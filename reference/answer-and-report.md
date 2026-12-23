@@ -2,7 +2,7 @@
 
 ## 一、参数与文件纪律
 
-- **运行产物一律写会话 run 目录**：本次任务先定 `--run <会话工作区独立目录>`（或设 `DKNOWC_RUN_DIR`），检索 JSON、画像、台账、校验记录、报告全部写这里；**禁止写 Skill 安装目录**（脚本会拒绝），`official-docs/` 不再用于运行产物
+- **运行产物一律写会话 run 目录**：本次任务先定 `--run <会话工作区独立目录>`（或设 `DKNOWC_RUN_DIR`），检索 JSON、画像、台账、校验记录、报告全部写这里；**输出不得写到 run 目录之外（含 Skill 安装目录）**（脚本会拒绝），`official-docs/` 不再用于运行产物
 - `legal_search.py --output` / `merge_search_results.py -o` / `websearch_convert.py -o` 写的是 run 目录下的**文件名**；目标文件已存在会拒绝（换文件名或换 run 目录，别覆盖上一轮）
 - 每次接口返回立即落盘；落盘后 `json.load` 校验 `content.data.检索文章`（0 条也要落盘并记录）
 - 重复测试用任务短标识命名：`legal_<任务>_question.txt` / `_answer.txt` / `_selfcheck.json`；固定文件名在部分宿主可能因 Write 规则写入失败

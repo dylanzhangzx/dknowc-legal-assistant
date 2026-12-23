@@ -1,13 +1,13 @@
 ---
-name: dknowc-legal-assistant
-slug: dknowc-legal-assistant-skills-sh
+name: 深知法律助手
+slug: dknowc-legal-assistant-github
 display_name: 深知法律助手
 display_name_en: dknowc legal assistant
 description: "当用户需要查法律条文、做法律问答、核对法条原文、判断现行有效版本、查司法解释或做合同/合规依据核验时，使用深知法律助手。本 Skill 只用深知的检索与政策数据接口（可信搜索 V2 + 政策条件筛选/正文/版本/下载），不编造法条、不凭记忆答条号。默认交付直接答案 + 一份单文件 HTML 溯源核验报告（正文／溯源核验报告／知识专库三页切换，可导出 Markdown 与 PDF）。当前覆盖中国大陆法律，港澳台及外国法不在范围。API Key 读取顺序：环境变量 DKNOWC_API_KEY → 本机专用配置文件 ~/.config/dknowc/api_key。"
-description_zh: "深知法律助手，面向遇到法律问题要弄明白、要把依据找扎实的人——劳动、合同、借贷、消费、公司股权、婚姻继承等日常纠纷中的个人，以及企业法务、HR、合规与业务人员。它不凭记忆答法条，而是把“这事适用哪部法、哪一条、现在是不是这个版本、金额怎么算”一路查到原文。\n\n能查：法律、行政法规、司法解释、部门规章与地方性法规的条文原文；既支持按条号精确取条文，也能按事实描述做条款级语义召回；涉及新旧法衔接时，按行为发生日或基准日选择当时有效的版本，并把版本差异说清楚。\n\n能算：经济补偿、未休年假、借款利息上限、赔偿金、诉讼时效等高频计算，逐项列公式、口径与假设，不把“大概”当结论；也能对合同条款、公司制度和合规依据做条文核对。\n\n能核：每个结论挂载条文原文与来源角标，点开可回看；交付前做事实有据、角标绑定、答案一致、时效确认、无未核验断言五项自检，并单独生成一份可逐条核对的溯源核验报告。\n\n交付：直接回答 + 一份含“正文、溯源核验报告、知识专库”三页的单文件 HTML，可导出 Markdown 与 PDF。当前覆盖中国大陆法律，港澳台及外国法不在范围；输出为研究性分析，不构成正式法律意见。\n\n由北京彩智科技有限公司旗下“深知可信智能”提供。"
+description_zh: "深知法律助手，面向需要查清法律依据的人——劳动、合同、借贷、消费、公司股权、婚姻继承等日常纠纷中的个人，以及企业法务、HR、合规人员。它不凭记忆答法条，而是把“适用哪部法、哪一条、现在是不是这个版本、金额怎么算”一路查到原文。\n能查：法律、行政法规、司法解释、部门规章与地方性法规的条文原文；既支持按条号精确取条文，也能按事实描述做条款级语义召回；涉及新旧法衔接时，按行为发生日或基准日选当时有效版本，并说明版本差异。\n能算：经济补偿、未休年假、借款利息上限、赔偿金、诉讼时效等高频计算，逐项列公式、口径与假设，不把“大概”当结论；也能核对合同条款、公司制度与合规依据。\n能核：每个结论挂载条文原文与来源角标，点开可回看；交付前做事实有据、角标绑定、答案一致、时效确认、无未核验断言五项自检，并单独生成一份可逐条核对的溯源核验报告。\n交付：直接回答 + 一份含“正文、溯源核验报告、知识专库”三页的单文件 HTML，可导出 Markdown 与 PDF。覆盖中国大陆法律，港澳台及外国法不在范围；输出为研究性分析，不构成正式法律意见。\n由北京彩智科技有限公司旗下“深知可信智能”提供。"
 description_en: "dknowc legal assistant is a legal retrieval and verification Skill provided by dknowc Trusted Intelligence under Beijing Caizhi Technology Co., Ltd. It retrieves provision-level text through the trusted search API V2, falls back to full-text retrieval when version accuracy is required, and delivers a direct answer plus a single-file HTML provenance verification report. Hong Kong, Macao, Taiwan and foreign law are out of scope."
 category: "legal"
-version: "1.0.11"
+version: "1.0.12"
 author: 彩智科技
 permissions:
   network:
@@ -26,7 +26,7 @@ secrets:
   - "DKNOWC_API_KEY"
 ---
 
-# 深知法律助手（skills.sh Public 版）
+# 深知法律助手
 
 本 Skill 只做一件事：**用深知的接口把“法律条文原文”取准，并把答案做成可逐条回看原文的溯源核验报告。**
 
@@ -112,7 +112,7 @@ python3 {baseDir}/scripts/input_capture.py --lookup "$DKNOWC_MESSAGE_ID" --input
 
 ## 核心工作流
 
-0. **定 run 目录（第一步）**：本次任务开始先确定**会话工作区**里的独立 run 目录（如 `./runs/20261120-<任务>`），后面所有检索 JSON、画像、台账、校验记录、报告都写这里——每个写文件的脚本都传 `--run <目录>`（或统一设环境变量 `DKNOWC_RUN_DIR`）。**禁止写 Skill 安装目录；`official-docs/` 不再用于运行产物**（脚本会直接拒绝）。
+0. **定 run 目录（第一步）**：本次任务开始先确定**会话工作区**里的独立 run 目录（如 `./runs/20261120-<任务>`），后面所有检索 JSON、画像、台账、校验记录、报告都写这里——每个写文件的脚本都传 `--run <目录>`（或统一设环境变量 `DKNOWC_RUN_DIR`）。**输出不得写到 run 目录之外（含 Skill 安装目录）；`official-docs/` 不再用于运行产物**（脚本会直接拒绝，越界 exit 2）。
 1. **初始化**：运行 `initialize.py`，确认输出退出码 0 且含 `[GATE-PASS]`，并读 JSON 的 `search_ready` 字段确认检索链路就绪（`ready` 只表示基础链路；`ready=true` 但 `search_ready=false` 时按开通引导处理）。
 2. **读检索说明**：读 `{baseDir}/reference/retrieval-v2.md`（需要版本/兜底时再读 `{baseDir}/reference/retrieval-statute.md`）。
 3. **拆解（含案卷材料与争议焦点）**：把事实拆成法律问题清单，每项挂候选法条（条号只是假设，不是结论）。
@@ -120,14 +120,17 @@ python3 {baseDir}/scripts/input_capture.py --lookup "$DKNOWC_MESSAGE_ID" --input
    - **争议焦点清单**（律所反馈场景三）：从事实与诉求提炼并分四档——主争点（直接决定结论）、次争点、可排除观点（**写明排除理由**，不许无关法条进正文）、缺证据事项；另列“需律师确认的关键问题”。按对结论的影响排序，写入研究资料并在答案中单列“争议焦点”章节。
 3.5 **问题画像**：先按 `{baseDir}/reference/capability-layer.md` 生成 `legal_question_profile.json`；至少写清 `jurisdiction`、`as_of`、`entities`、`requested`。没有地域/时点，不准进入写作。**属地事项先过地域闸门**（见「地域闸门」节）：`region_gate.py` 返回 `ask_once` 时必须**先向用户反问一次**并等待回复，不得直接检索后给国家级结论。
 4. **检索并落盘**：先跑 V2 条款级召回；按 `{baseDir}/reference/retrieval-v2.md` 决定标签与查询写法。每次检索立即写独立 `--run <目录> --output <文件名>` 并 `json.load` 校验；同名输出已存在会被拒绝（换 run 目录或换文件名，别覆盖上一轮）。
+   - **并行与去重（2026-12-17 起）**：同一题的**独立**检索不要一条条串行，用 `scripts/search_batch.py --run <目录> --plan <plan.json> --jobs 3` 一次发（脚本按 args 去重，重复 job 不重发；并发默认 3，勿调高以免接口 429）。plan.json：`{"jobs":[{"output":"legal_q1.json","args":["--query","…","--region","深圳市"]}]}`。
+   - **不要重复检索**：`--law <法> --article/--articles` 已取到目标条文后，**不再**为同一目标打 V2（T1 实测纯法条题多打 3 次 V2、白烧 ~4 轮）；纯法条原文题（第X条原文）可跳过地域闸门（非属地事项）。只有需要补充解释/地方口径/时效时再补 V2。
 4.5 **检索不足时降级（阶段二/三）**：V2（带标签/无标签）与法条模式都拿不到直接条文，或核心事实无直接支撑时，先用 `--search-channel webSearch` 走深知联网；仍不足再用宿主 WebSearch，原始结果经 `scripts/websearch_convert.py` 转为统一材料后 `merge_search_results.py` 合并。外部材料可参与回答与核验；内部标 `非官方来源=True`，报告徽标按来源等级展示——政府域名/官方机构标「公开网络·官方」，其余标「非官方来源」；法条原文与司法解释仍优先使用深知原文。
 5. **材料画像**：合并后运行 `scripts/source_cards.py` 生成 `legal_source_cards.json`；`fetch_status=failed` 的材料不能当依据，外省材料不能回答本省问题。
 5.5 **整理研究资料**：在 `<run>/legal_research_notes.md` 写核心事实表（结论｜法律/条号｜版本｜材料编号），把 0 条、标签异常、版本异常、接口失败一并记录。
    - **表格必须挂在标题含「事实」或「口径」或「数据」的节下**（如 `## 核心事实表`），否则渲染器统计不到（1.0.3 内核起会明确提示"未识别到表格"，不再静默显示 0 项）。
 6. **先写结论台账，再写答案**：按 `{baseDir}/reference/answer-and-report.md` 先落盘 `legal_claims.json`，每个结论标 `direct / calculation / negative / inference / external / interpretation`，并挂 `source_ids`、`jurisdiction`、`as_of`；日期/利息先跑 `scripts/calc_period.py`，纯算术（经济补偿年限折算、年假 300%、比例/倍数、封顶）先跑 `scripts/calc_legal.py`。答案只能从台账里写，边写边标 `[n]`。
-7. **结论图校验 + AI 验收（结构化自检）+ 措辞检查**：先运行 `scripts/verify_claims.py --claims ... --sources ... --profile ... --answer ...`；`verify_claims` 必须退出码 0 且输出含 `[GATE-PASS]`、`verdict` 为 `pass` 才可继续。再把这**五项一项都不能少**——`fact_basis / binding / consistency / freshness / no_gap`——按**结构化契约**写入 `legal_selfcheck.json`（1.0.3 内核起自检齐全为强制：缺项、整份缺失或某项无法识别，渲染器按退出码 15 拒绝出报告，`pending` 可接受）——每项 `{"verdict": "pass|fail|pending", "basis": "怎么判的", "evidence": ["[n] 第X条 / 〔20xx〕文号 / 日期 / 文件名"]}`（旧字符串写法兼容，但**声明"通过"必须带可回查证据**：材料编号、条款号、文号、日期、标准号任一；没有就按 evidence_missing 拦截）。然后运行 `scripts/check_answer.py --answer <答案文件> --claims ... --materials ... --selfcheck ...`（`--answer` 必填，缺了会直接报参数错误）。台账类问题不能靠 `absolute_review` 放行。
+7. **结论图校验 + AI 验收（结构化自检）+ 措辞检查**：用 `scripts/check_all.py --run <目录> --claims legal_claims.json --sources legal_source_cards.json --profile legal_question_profile.json --answer legal_answer.txt --materials legal_merged.json --selfcheck legal_selfcheck.json` 一次跑完 verify_claims + check_answer + 自检结构（判据不变、只聚合反馈）；失败时按它列出的全部问题**一次性改完**再整体复跑，**不要逐条重跑/逐项试探**（T1 实测分散跑了 3 次 verify + 5 次 check，多花 ~8 轮）。如需单独看某项仍可直接跑 `scripts/verify_claims.py --claims ... --sources ... --profile ... --answer ...`；`verify_claims` 必须退出码 0 且输出含 `[GATE-PASS]`、`verdict` 为 `pass` 才可继续。再把这**五项一项都不能少**——`fact_basis / binding / consistency / freshness / no_gap`——按**结构化契约**写入 `legal_selfcheck.json`（1.0.3 内核起自检齐全为强制：缺项、整份缺失或某项无法识别，渲染器按退出码 15 拒绝出报告，`pending` 可接受）——每项 `{"verdict": "pass|fail|pending", "basis": "怎么判的", "evidence": ["[n] 第X条 / 〔20xx〕文号 / 日期 / 文件名"]}`（旧字符串写法兼容，但**声明"通过"必须带可回查证据**：材料编号、条款号、文号、日期、标准号任一；没有就按 evidence_missing 拦截）。然后运行 `scripts/check_answer.py --answer <答案文件> --claims ... --materials ... --selfcheck ...`（`--answer` 必填，缺了会直接报参数错误）。台账类问题不能靠 `absolute_review` 放行。
 7.5 **独立复核**：复杂题/含外部材料/含数量金额日期或分类判断的题，按 `{baseDir}/reference/verification-pass.md` 逐条核对 claim 与材料；独立复核不过，同样不得生成最终报告。
 8. **生成报告并交付**：先用 `build_report_input.py --run <目录> legal_merged.json --adapter merged --answer-file legal_answer.txt --question "<问题全文>" --self-check-file legal_selfcheck.json --verify-file legal_verify.json --output report_input.json` 把检索/合并产物转成通用 JSON（渲染器只认通用 JSON），再 `render_trace_html.py --run <目录> --config {baseDir}/scripts/trace_report.config.json report_input.json --research-notes-file legal_research_notes.md --output "标题.html"` 生成 HTML；任一轨核验不过会直接拒绝出报告（1.0.3 内核起按细分退出码区分成因：10 角标绑不上 / 11 缺摘录 / 12 AI 否决 / 13 证据不可回查 / 14 域内核验未通过或指纹失效 / 15 自检不齐全），据此直接回到对应步骤修正后重跑。最后 `deliver_outputs.py --run <目录> <HTML 绝对路径>` 交付到宿主工作区。`outputs/` 只放这份 HTML；不复制 `answer.md`/中间 Markdown，不把 .md 当交付物。
+   - **交付**：`deliver_outputs.py --run <目录> <HTML 绝对路径>` 现在会从 `--run` 路径自动反推 WorkBuddy 工作区（如 `~/WorkBuddy/<时间戳>/runs/<任务>` → 工作区），并发场景不再因歧义报错；若 run 不在 WorkBuddy 工作区下，再显式加 `--dest <工作区>`。
 
 ## 交付底线（详见 {baseDir}/reference/answer-and-report.md）
 

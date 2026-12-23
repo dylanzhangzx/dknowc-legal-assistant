@@ -255,6 +255,25 @@ def workbuddy_workspaces() -> list[Path]:
     return sorted(candidates, key=lambda d: d.name, reverse=True)
 
 
+def run_workbuddy_workspace(run_dir: Path) -> Path | None:
+    """从 --run 路径反推本任务所属的 WorkBuddy 工作区（2026-12-17 修复）。
+
+    并发会话下 ~/WorkBuddy 里多个时间戳工作区相隔 <10 分钟，detect_dest 会判歧义、
+    要求 --dest，Agent 因此白跑一轮（实测 T1/T3 各 1 次）。run 目录本身位于
+    <工作区>/runs/<任务>，可直接反推工作区，无需用户/模型指定。
+    """
+    try:
+        parts = run_dir.resolve().parts
+    except OSError:
+        return None
+    for i in range(len(parts) - 2):
+        if (parts[i] == "WorkBuddy"
+                and WORKBUDDY_DIR_PATTERN.match(parts[i + 1])
+                and parts[i + 2] == "runs"):
+            return Path(*parts[: i + 2])
+    return None
+
+
 def cwd_workbuddy_workspace() -> Path | None:
     """当前目录所在的 WorkBuddy 时间戳工作区；不在任何工作区内返回 None。
 
@@ -489,6 +508,12 @@ def main() -> int:
     # （--probe 只读探测，不需要 run 目录。）
     run_dir = path_guard.resolve_run_dir(args.run)
     os.environ["DKNOWC_RUN_DIR"] = str(run_dir)
+
+    # 2026-12-17：并发会话下自动探测会判歧义；run 目录已能反推工作区，优先用它，避免白跑一轮。
+    if not args.dest:
+        _derived = run_workbuddy_workspace(run_dir)
+        if _derived is not None:
+            args.dest = str(_derived)
 
     dest, host_env, dest_source, need_dest, candidates = detect_dest(args.dest, host)
     files = collect_files(args.files, args.run)
