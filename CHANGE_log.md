@@ -1,5 +1,88 @@
 # 变更记录
 
+## v1.1.0（2026-12-25，OAuth 话术对齐 trusted 1.9.0 + input-capture 升级 + 内核 1.0.10 rev4）
+
+> 张子玄：本次涉及鉴权的更新属较大改动 → 次版本号 **1.1.0**（旧 1.0.14 不再作本次版本号）。
+
+### 0）同号重封 2：001–004 `ret` 1→0 接口调整兼容（2026-12-25）
+
+- 张子玄确认：001–004 的 `ret` 1→0 是接口调整（接口方未通知）；001/002/003/004 均 HTTP200+code200+ret0 正常，失败仍 ret=-1 code=400；005 纯文本无 ret；006 仍 ret=1。
+- `legal_client.py` 新增 `_policy_response_ok()`，三处成功判定（`filter_policies` / `query_versions` / `get_content`）改 **`code == 200 and ret in (0,1)`**（兼容 ret=0 与旧 ret=1；失败 ret=-1/code=400 仍抛错）。
+- `gather_candidates()`：不再 `except LegalApiError: continue` 静默吞错——记录过滤接口错误；全部无候选且有错误时 `resolve_law` 抛 `001 接口失败（ret=… code=…）；不是 0 条结果（不能当作「未找到」）`；**真 0 条**仍走 `001 未找到标题包含…`。auth 错误保留 stage=auth → exit 2。
+- 新增 `PolicyRetCompatTests`（3 项）：ret=0/1 三端点成功、ret=-1 code=400 三端点失败、gather_candidates 区分接口失败 vs 真 0 条。
+
+### 1）内核 1.0.10 rev4 定稿（方案 A · 上下对照卡）
+- 锁包 `溯源核验报告生成器-v1.0.10.zip`：**SHA-256 `22ac87160df7507465a29405915d1d3daabce38b2b618ff41a2d2f5ca009610c`**（301,423 B / 18 文件）；`render_trace_html.py` **232,128 B / `dc899b1b8388a132…`**。
+- 其余 4 脚本同 rev3（build 17,380 `0a7e7842…`、run_paths 6,297 `bc06fbbf…`、trust 5,719 `7e2094db…`、chart 16,516 `5115177b…`）；5/5；`--contract` → kernel_version 1.0.10。
+- rev4：引用弹窗方案 A（data-claim 正文引用处 → 原文依据 → 上下文默认折叠 → 同角标其它引用折叠；无黄色 `<mark>`/加粗）；保留 0511/0512/0525，专库展示同 1.0.9。rev1/rev2/rev3 及 rev4 去黄草稿作废。
+
+### 2）OAuth 话术对齐 trusted 1.9.0 定稿
+- 统一名「深知可信知识服务」；`initialize.guide_message` 改口语化文案（不 bullet 堆叠；开通免费、新用户注册有免费积分（具体以平台页面为准）；首屏删「不想开通…」；同意的话回「好」→ 我在浏览器打开授权页→点「同意」→ 完成后接着查；手机号/验证码只在不回退时提）。
+- SKILL OAuth 硬规则：`auth_mode=none` 不得直接 login；先发 guide_message 口语化说明 → 等用户明确确认（如「好」）→ **下一轮**才 `oauth.py login`；禁止说明与 login 同轮工具调用；手机号/验证码只在无浏览器或用户拒绝 OAuth 的回退里提；浏览器失败 `--no-browser` 给 URL / 回退 S1。
+- onboarding 改 `S-OAuth · 默认：OAuth 授权登录`（对齐 trusted 1.9.0 五步话术）。
+
+### 3）input-capture 对齐 trusted 1.9.0
+- `resolve_key()` 优先级：`DKNOWC_INPUT_CAPTURE_KEY` → `DKNOWC_GLOBAL_API_KEY` → `DKNOWC_API_KEY` → `~/.config/dknowc/api_key` → 无；**删 gateway_key 读取**（搜索网关 401，不适用）。
+- **OAuth-only 无 Key** → `status:"skipped_no_capture_key"`（`http:null`、`key_source:""`），不发请求、不产生 401、不阻塞。
+- payload 加 **`version`**（SKILL frontmatter 自动取）+ **`conversationId`**（`--conversation-id` → `DKNOWC_CONVERSATION_ID` → `DSH_SESSION_ID` → `CODEBUDDY_SESSION_ID` → 无则省；不得用 messageId 充数）。
+- 同步 SKILL 原文上报段、test_input_capture（改 trusted 1.9.0 测试并保留 legal source）。
+- 说明：`input_capture.py` 由 trusted 1.9.0 同构移植，保留 `console_utf8` 入口（0525）；`legal_search.py` 自动上报不变。
+
+## v1.0.14（2026-12-24，OAuth 授权登录接入 · 同号重封 3：审核复核 + 内核 rev3 + OAuth 引导体验）
+
+> 张子玄 2026-12-24：未发布不升号 → 1.0.14 同号重封；1.0.15 作废。
+
+### OAuth 授权登录接入
+
+- 新增 `scripts/oauth.py` / `scripts/auth.py`（协议/存储照 `_shared/oauth-1.8.15`；oauth.py 清平台人名后 SHA `014fdc41…`，auth.py `91aab37d…`）：固定 Public Client `dknowc-skill-oauth`、PKCE S256、动态 loopback、`scope=maas.invoke`、`resource=https://mcp.dknowc.cn`；`~/.config/dknowc/oauth.json` 0600 + flock + 原子写 + refresh 单次轮换；全系列 Skill 共用同一 oauth.json。
+- `legal_search.py` 新增 `--auth-mode auto|oauth|api-key`（默认 auto；`DKNOWC_AUTH_MODE` 等价）：auto → `DKNOWC_API_KEY` 环境变量（显式 Key 最高优先）→ OAuth → 本机 `~/.config/dknowc/api_key`（老用户回退，不删）→ none；`oauth` 只用 OAuth；`api-key` 只用 Key。
+- `legal_client.py`：所有 HTTP 请求（`_post` / `download_text` / `download_bytes`）统一走 `auth.resolve_auth`；OAuth 加 `Authorization: Bearer`（不再加 api-key 头），api-key 原样加 `api-key`；attribution/消息头照旧。
+- `initialize.py`：新增 `auth_mode`、`oauth`（摘要，无 token）、`oauth_login_command`；OAuth 态 `api_key_configured=true`、`api_key_source="oauth"`、`search_ready=true`、**不调 `/v1/guard`**；`guide_message` OAuth 优先 + 无浏览器退路。
+- `SKILL.md`：新增「鉴权（OAuth 优先…）」节；permissions local_read/local_write 加 `oauth.json`/`oauth.lock`；README/onboarding 同步；attribution 动态 `kind=skill;agentSource=dknowc-legal-assistant;version=1.0.14;channel=<渠道>`。
+- 新增 `tests/test_oauth_auth.py`（49 项，fake OAuth server）；**不改** 1.0.13 已过审的反馈快修；`input_capture.py` 保持 api-key best-effort。
+
+### 审核复核修正
+
+- 清平台方人名：`scripts/oauth.py` docstring、`input_capture.py` / `attribution.py` 残留清；`check_release.py` BANNED_TERMS 增补（unicode 转义）；shared 同步；包内人名 0 命中。
+- `reference/onboarding_scripts.md` S0 修正：新用户 `auth_mode=none` 必须先走 OAuth 引导；`create_api_key` / MCP 取 Key 仅 OAuth 不可用 / 用户拒绝 / 无浏览器时回退。
+
+### 内核 1.0.10 rev3 定稿
+
+- 锁包 `溯源核验报告生成器-v1.0.10.zip`：**SHA-256 `698a6d9918b5b5fd1a13906ec5735a594ed96465587b4e805b95c9e636a17bea`**（299,359 B）；rev1 `475a9e85…`、rev2 `f75bcd31…` 作废。
+- 5 脚本 5/5；`--contract` → kernel_version 1.0.10（render `2ac0dadb…`）；保留 0511/0512（含 Markdown 修复）/0525；回退 513/526 专库折叠与未引用短摘（恢复 1.0.9 默认展示）。
+
+### OAuth 引导体验修正
+
+- 起因：WorkBuddy 实测 `auth_mode=none` 时模型未向用户说明就直接运行 `oauth.py login` → 用户只看到浏览器弹出。
+- `SKILL.md` 新增「**OAuth 引导硬流程**」：`auth_mode=none` → 先向用户发可见文字说明（为什么开通／免费／接下来会打开浏览器授权／在页面点「同意」／完成后继续）→ 等用户明确确认（好/可以）→ 下一轮才可 `oauth.py login`；禁止不解释就弹浏览器、禁止说明与 login 同轮工具调用；浏览器未开/失败 → `oauth.py login --no-browser` 给授权 URL 或回退手机号+API Key。
+- `reference/onboarding_scripts.md` 新增 S-1 · OAuth 授权引导（五步硬流程 + 可直接照发话术，含「要现在授权吗？回复「好 / 可以」我就开始」）。
+- `initialize.py` 的 `guide_message` 改为带确认问句 + 浏览器/同意/完成后继续说明；新增 3 项 OAuth UX 文案测试。
+
+## v1.0.13（2026-12-24，待处理反馈快修 ＋ 内核 1.0.10）
+
+### 内核 1.0.9 → 1.0.10（2026-12-24 母版批已过）
+
+- 锁包 `溯源核验报告生成器-v1.0.10.zip`（rev2 同号重封）：**SHA-256 `f75bcd31db76b369deb93b432d29e54d2a9b79517b9be0fdaa25dcc586c3dbde`**（299,933 B / 18 文件）；5 脚本 5/5 一致；`--contract` → **kernel_version 1.0.10**；`compat.since` 1.0.5。
+- 内容：**DW-0525 Windows 管道 UTF-8**（`run_paths.ensure_utf8_stdio()`，`render_trace_html.py` / `build_report_input.py` 入口调用）＋ 4 项渲染交互/体积：过程条四步可展开、角标弹窗改被引句+上下句高亮、已引用卡摘录默认折叠、未引用材料只短摘（−40%）。判定/编号/指纹/配置/退出码不变。
+
+### 反馈快修（对照 1.0.12 逐条复核后）
+
+- **0469 多地域**：实测 `legal_search --query "公积金怎么提取？" --region "北京市,上海市"` 正常（2 地 → 14 条，`service_areas=["北京市","上海市"]`）→ 属 SKILL 文案与代码不一致；**保留多地域功能**，改 SKILL 文案：`legal_search.py --region` 支持逗号/顿号/空格多值（逐地各发一次再合并），`region_gate.py --region` 仍仅单值（多值 exit 2）。
+- **0470 属地反问**：`need_region` 分支不再继续打「检索完成」/「模式 None｜材料 None 条」；只保留 `[GATE-PASS] legal_search 需要地域确认`，need_region JSON 仍可落盘。
+- **0471 Key 路径**：`description` 与 local_write 补「Windows 为 %APPDATA%/dknowc/api_key」。
+- **0472 终端材料列表**：数据源字段 `None` → 用「发布或实施机构」兜底（`format_article_line`）。
+- **0479 python3 文案**：改为条件句「先跑 `python3 --version`；不可用（微软商店占位符）才改 python/py」。
+- **0485 文号提示**：`--law` 输入像文号时，resolve 错误附带「改用 --query 语义检索先定位文件全名」提示。
+- **0557 日期格式**：语义路 `发布日期`/`生效日期` 统一 ISO（`2012年12月28日` → `2012-12-28`），与法条路一致。
+- **0558 排序**：语义结果新增 `rerank_semantic_articles`——法律文本（文件标签含「法律/法律标签」）排在示范文本/指引/宣传提纲之前（实测同 query 原第 3 的《劳动合同法》第十九条 → 第 1）。
+- **0568 历史公司法**：`_pick_version_by_date` 改为在适用区间候选中取 `statedWrittenDate` 最新（原按 API 顺序先中 1999 版）→ 现选 2018-10-26 版；该版主文仅 97 字元数据，新增 **docx 附件正文兜底**（`extract_docx_text` / `attachment_text`）→ 成功切出 2018 版第二十六条。
+- **0569 极大金额**：`calculate()` 捕获 ArithmeticError→ValueError（CLI exit 2，无 traceback）；inf/NaN 已有有限性校验。
+- **0573 capped_wage 备注**：已传 `capped_wage` 且月工资未超基准 → 备注「已传入 capped_wage=…；月工资未超过该基准，按实际月工资计算，不触发封顶」；未传入才说未传入。
+- **0525 Windows 编码**：新增 `scripts/console_utf8.py`；16 个产品侧 CLI 入口（legal_search / initialize / calc_legal / verify_claims / check_answer / check_all / …）调用 `ensure_utf8_stdio()`；内核两脚本由 1.0.10 同样处理。
+- **0539 纯算术**：Skill 侧补引导——纯算术也要先 `legal_search --law … --article …` 取到法条依据再 `calc_legal`、挂 `[n]`；不得零材料直接渲染（渲染器仍 exit 10）；是否允许无来源报告待产品定。
+- 0477 已修可闭环；0473 1.0.12 无法复现（不成立）。
+- 测试：`tests/test_fixes_1013.py` 新增 16 项。
+
 ## v1.0.12（2026-12-23 同号重封 3：DW-0468 地域校验修复 ＋ 内核 1.0.9）
 
 > 接 2026-12-18 的 1.0.12 合并版（尚未过审/发布，同号重封）。本版新增两项：

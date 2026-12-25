@@ -89,7 +89,8 @@ def _severance(values: Mapping[str, Any]) -> Dict[str, Any]:
     cap_years = _integer(values.get("cap_years", 12), "cap_years")
     cap_applied = False
     notes = []
-    if values.get("capped_wage") not in (None, ""):
+    cap_base_provided = values.get("capped_wage") not in (None, "")
+    if cap_base_provided:
         capped_wage = _decimal(values.get("capped_wage"), "capped_wage")
         if monthly_wage > capped_wage:
             wage_used = capped_wage
@@ -100,7 +101,12 @@ def _severance(values: Mapping[str, Any]) -> Dict[str, Any]:
                 "月工资高于本地区上年度职工月平均工资三倍，按三倍数额支付，年限最高不超过"
                 f"{cap_years}年（《劳动合同法》第四十七条第二款）"
             )
-    if not cap_applied:
+        else:
+            notes.append(
+                f"已传入 capped_wage={_plain(capped_wage)}；月工资 {_plain(monthly_wage)} 未超过该基准，"
+                "按实际月工资计算，不触发三倍社平封顶"
+            )
+    if not cap_base_provided:
         notes.append("未传入 capped_wage，按未触发三倍社平封顶计算；若已触发需重算")
 
     amount = (wage_used * factor).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
@@ -319,7 +325,12 @@ def calculate(mode: str, values: Mapping[str, Any]) -> Dict[str, Any]:
         raise ValueError(f"未知模式：{mode}；可选 {', '.join(MODES)}")
     if not isinstance(values, Mapping):
         raise ValueError("inputs 必须是对象")
-    return _BUILDERS[mode](values)
+    try:
+        return _BUILDERS[mode](values)
+    except ValueError:
+        raise
+    except ArithmeticError as exc:  # 2026-12-24：极大金额 quantize 超精度 → 统一参数错误
+        raise ValueError(f"数值超出可计算范围，请检查输入金额（{type(exc).__name__}）") from exc
 
 
 def build_result(args: argparse.Namespace) -> Dict[str, Any]:
@@ -374,4 +385,6 @@ def main() -> int:
 
 
 if __name__ == "__main__":
+    from console_utf8 import ensure_utf8_stdio
+    ensure_utf8_stdio()
     raise SystemExit(main())

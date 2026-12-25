@@ -37,6 +37,15 @@ def _looks_like_key(value: str) -> bool:
     return value not in PLACEHOLDER_KEYS and value.startswith("sk-")
 
 
+def _oauth_state_summary():
+    """OAuth 登录态摘要（不输出 token）；oauth 模块缺失时视为未登录。"""
+    try:
+        from oauth import is_logged_in
+        return is_logged_in()
+    except Exception:
+        return None
+
+
 def check_api_key_config():
     # 环境变量优先，缺失时从专用配置文件读取（不涉及 shell 配置文件）
     api_key = ""
@@ -55,15 +64,46 @@ def check_api_key_config():
             f"Key 文件权限过宽（{oct(key_mode)}）；建议执行 chmod 600 "
             f"{api_key_file_path_display()}，避免同机其他用户读取。"
         )
+    oauth_info = _oauth_state_summary()
+    oauth_ok = bool(oauth_info and oauth_info.get("logged_in"))
+    env_key = (os.environ.get(API_KEY_ENV) or "").strip()
+    src = SOURCE_ALIASES.get(source, source)
+    # 分流（2026-12-24 1.0.14，对齐可信搜索 1.8.15）：
+    #   1) DKNOWC_API_KEY 环境变量（显式）→ api_key（最高优先，不静默切账号）
+    #   2) OAuth 登录态 → oauth（同 client 共用 ~/.config/dknowc/oauth.json）
+    #   3) 本机旧 api_key → api_key（老用户回退，不删 Key）
+    #   4) 都没有 → none（新用户默认引导 OAuth 登录）
+    if _looks_like_key(api_key) and (source == "environment" or env_key):
+        auth_mode = "api_key"
+    elif oauth_ok:
+        auth_mode = "oauth"
+    elif _looks_like_key(api_key):
+        auth_mode = "api_key"
+    else:
+        auth_mode = "none"
+
     base = {
         "api_key_env": API_KEY_ENV,
-        "api_key_source": SOURCE_ALIASES.get(source, source) or None,
+        "api_key_source": src or None,
         "key_file_mode": oct(key_mode) if key_mode is not None else None,
         "key_file_permission_warning": permission_warning,
         "key_validated": False,
         "key_validation_error": None,
         "key_validation_note": "默认做一次轻量检索校验；--no-verify-key 可跳过。Key 失效时按开通引导重新获取。",
+        "auth_mode": auth_mode,
+        "oauth": oauth_info,
+        "oauth_login_command": "python3 scripts/oauth.py login",
     }
+    if auth_mode == "oauth":
+        return {
+            **base,
+            "api_key_configured": True,
+            "api_key_source": "oauth",
+            "api_key_hint": None,
+            "search_note": None,
+            "key_validation_note": "OAuth 登录态（固定 Public Client dknowc-skill-oauth；本地 token 自动刷新，不调用 /v1/guard）",
+            "api_key_check": "OAuth 登录态（固定 Public Client dknowc-skill-oauth；本地 token，自动刷新）",
+        }
     if _looks_like_key(api_key):
         return {
             **base,
@@ -76,8 +116,12 @@ def check_api_key_config():
         **base,
         "api_key_configured": False,
         "api_key_source": None,
-        "api_key_hint": f"本 Skill 需要通过 {API_KEY_ENV} 连接深知可信智能服务以获取可信内容。当前未检测到可用 Key，请先注册或登录深知智能 MaaS 账号并获取 API Key。",
-        "search_note": f"当前缺少 {API_KEY_ENV}，暂时不能查询法律法规、司法解释、政策依据和可信溯源内容。",
+        "api_key_hint": (
+            "未检测到可用凭证。请先在浏览器完成 OAuth 授权：python3 scripts/oauth.py login；"
+            "如浏览器不可用，可沿用手机号+注册通行码获取 API Key。"
+            f"（{API_KEY_ENV} 为旧 API Key 回退，仍有效。）"
+        ),
+        "search_note": f"当前缺少可用凭证（OAuth 登录态或 {API_KEY_ENV}），暂时不能查询法律法规、司法解释、政策依据和可信溯源内容。",
     }
 
 
@@ -155,7 +199,8 @@ def main(argv=None) -> int:
         search_blocking_issues.append("api_key_missing")
 
     # 默认做一次轻量联网校验；--no-verify-key 可跳过（离线/快速检查时用）。
-    if status["api_key_configured"] and not options["no_verify_key"]:
+    # OAuth 登录态不调用 /v1/guard 校验（2026-12-24，对齐可信搜索 1.8.15 契约）。
+    if status["api_key_configured"] and status.get("auth_mode") != "oauth" and not options["no_verify_key"]:
         validated, error, status_code = _verify_key()
         status["key_validated"] = validated
         status["key_validation_error"] = error
@@ -189,12 +234,10 @@ def main(argv=None) -> int:
         # guide_message：需要检索但 Key 未配置/未通过校验时给用户的引导话术（S1 三段式：价值 / 开通方式 / 退路+样例钩子）。
         # Agent 在检索方向确认后向用户转述本话术（可结合任务补充上下文），要素不得删改。
         "guide_message": None if search_ready else (
-            "这个问题涉及法律条文和具体规则——普通搜索结果来源杂、无法核验，凭印象答法条和条号，错了会直接影响判断和决策。"
-            "开通权威检索后，每条法律、条文都带原文出处、可点开核验，还会附一份可点击的溯源报告。\n"
-            "开通是免费的：注册即赠送 10 万积分，完成实名认证再送 10 万积分。"
-            "只需手机号收一次验证码——约 10 秒，不用自己填注册表，剩下的我来办；手机号仅用于本次验证，不会有营销骚扰。\n"
-            "也可以先不开通：我先基于已有知识给你一版初步回答，涉及政策口径、数字的地方逐条标注\"依据待核验\"，"
-            "并说明未联网检索、口径可能过期。想先看看开通后检索结果和溯源报告长什么样，我可以发你示例看看。"
+            "还没开通「深知可信知识服务」的授权。\n\n"
+            "你问的涉及法律条文和具体规则，普通搜索给不了可靠依据。开通后能查到有原文出处的法律、行政法规、司法解释、地方性法规，每条都能点开原文；还会生成带 AI 自验收的溯源报告，逐句核对引用与原文，结论有据可查。\n\n"
+            "开通免费；新用户注册有免费积分（具体以平台页面为准）。\n\n"
+            "同意的话回我一句「好」，我在浏览器打开授权页，你点「同意」就行——不用在对话里发手机号或验证码；页面尚未登录会提示登录，已有账号直接登录。授权完成后我接着查。"
         ),
         # env_message：注册所需运行环境缺失时给用户的统一话术——不暴露组件名（node 对用户无意义）；
         # 就绪时不输出任何环境话题。完整场景话术见 reference/onboarding_scripts.md S6。
@@ -217,4 +260,6 @@ def main(argv=None) -> int:
 
 
 if __name__ == "__main__":
+    from console_utf8 import ensure_utf8_stdio
+    ensure_utf8_stdio()
     raise SystemExit(main())

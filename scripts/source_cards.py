@@ -323,4 +323,6 @@ def main() -> int:
 
 
 if __name__ == "__main__":
+    from console_utf8 import ensure_utf8_stdio
+    ensure_utf8_stdio()
     raise SystemExit(main())

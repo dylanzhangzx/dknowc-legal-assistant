@@ -1,10 +1,10 @@
 # 深知法律助手
 
-**当前版本：1.0.12（2026-12-23 同号重封 3：地域校验修复 ＋ 内核 1.0.9）** ｜ 内核：溯源核验报告生成器 1.0.9
+**当前版本：1.1.0（2026-12-25，OAuth 话术对齐 trusted 1.9.0 + input-capture 升级 + 内核 1.0.10 rev4）** ｜ 内核：溯源核验报告生成器 1.0.10
 
 用深知的检索与政策数据接口处理法律需求：查法条、做法律问答、核对司法解释、核验合同/合规依据，最终交付一份可逐条回看原文的**溯源核验报告**。
 
-本版本不内置 API Key：优先读环境变量 `DKNOWC_API_KEY`，宿主读不到时自动读本机专用配置文件 `~/.config/dknowc/api_key`（Windows 为 `%APPDATA%/dknowc/api_key`）；未配置时按 `reference/onboarding_scripts.md` 引导开通。
+本版本不内置凭证：新用户默认 **OAuth 授权登录**（`python3 scripts/oauth.py login`，同固定 Public Client `dknowc-skill-oauth` 共用 `~/.config/dknowc/oauth.json`）；也支持旧 API Key 回退（环境变量 `DKNOWC_API_KEY` → 本机 `~/.config/dknowc/api_key`，Windows `%APPDATA%/dknowc/api_key`，不删旧 Key）。`legal_search.py --auth-mode auto|oauth|api-key` 可切换。未配置时按 `reference/onboarding_scripts.md` 引导开通。
 
 ## 安装
 
@@ -41,6 +41,8 @@ SKILL.md                     Skill 规则与工作流
 scripts/
   initialize.py              初始化检查（Key 就绪）
   api_key.py                 Key 解析（环境变量 → ~/.config/dknowc/api_key）
+  oauth.py                   OAuth 登录（PKCE S256、动态 loopback、共享 oauth.json）
+  auth.py                    统一鉴权分流（--auth-mode auto|oauth|api-key）
   legal_client.py            001/002/003/005/012 接口客户端
   legal_search.py            法条模式 + 语义模式检索（含政策全文回退）
   calc_period.py             日期天数与利息计算（含首尾/算头不算尾）

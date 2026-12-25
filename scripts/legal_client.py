@@ -8,7 +8,9 @@
 - 005 正文下载      /policy-data/v1/policy-contents/download
 - 012 可信搜索 V2   /open-api/maas/dependable/v2/search
 
-统一鉴权：请求头 api-key。Key 解析优先 DKNOWC_API_KEY，其次 ~/.config/dknowc/api_key。
+统一鉴权：OAuth（Authorization: Bearer）或 api-key。由 auth.resolve_auth 统一分流：
+--auth-mode auto(默认)/oauth/api-key；auto：DKNOWC_API_KEY 环境变量 → OAuth 登录态 →
+本机 ~/.config/dknowc/api_key → none（2026-12-24 OAuth 接入，1.0.14）。
 """
 
 from __future__ import annotations
@@ -38,7 +40,17 @@ class LegalApiError(RuntimeError):
         self.body = body
 
 
+_AUTH_MODE: Optional[str] = None
+
+
+def set_auth_mode(mode: Optional[str]) -> None:
+    """设置本次进程的鉴权模式（--auth-mode auto|oauth|api-key；None=auto）。"""
+    global _AUTH_MODE
+    _AUTH_MODE = mode
+
+
 def resolve_key() -> str:
+    """旧接口：仅返回 api_key（兼容保留）。新代码请走 auth.resolve_auth。"""
     key = os.environ.get("DKNOWC_API_KEY", "").strip()
     if key:
         return key
@@ -53,13 +65,32 @@ def resolve_key() -> str:
     raise LegalApiError("auth", "缺少 DKNOWC_API_KEY；请配置环境变量或 ~/.config/dknowc/api_key", None)
 
 
-def _headers(api_key: str) -> Dict[str, str]:
+def _request_auth(key: Optional[str] = None) -> tuple[str, str]:
+    """返回 (token, mode)；mode ∈ oauth|api_key。无可用凭证抛 LegalApiError(stage=auth)。"""
+    if key is not None:
+        return key, "api_key"
+    try:
+        from auth import resolve_auth  # type: ignore
+        res = resolve_auth(_AUTH_MODE)
+    except ImportError:
+        return resolve_key(), "api_key"
+    if res.mode == "none":
+        raise LegalApiError("auth", res.warning or "未检测到可用凭证：请运行 python3 scripts/oauth.py login（OAuth）或配置 DKNOWC_API_KEY / ~/.config/dknowc/api_key", None)
+    return res.token, res.mode
+
+
+def _headers(api_key: str, auth_mode: str = "api_key") -> Dict[str, str]:
     """MaaS 请求统一头：#223 起统一走 attribution.build_maas_headers()。
 
+    mode=oauth → Authorization: Bearer <token>；否则 api-key: <key>。
     含来源声明 X-Dknowc-Attribution、当前用户消息 X-MaaS-Message-Id、
     本次逻辑工具调用 X-MaaS-Tool-Call-Id；attribution 不可用时不阻断请求。
     """
-    headers = {"api-key": api_key, "Content-Type": "application/json"}
+    headers: Dict[str, str] = {"Content-Type": "application/json"}
+    if auth_mode == "oauth":
+        headers["Authorization"] = f"Bearer {api_key}"
+    else:
+        headers["api-key"] = api_key
     try:
         sys.path.insert(0, str(Path(__file__).resolve().parent))
         from attribution import build_maas_headers  # type: ignore
@@ -70,9 +101,9 @@ def _headers(api_key: str) -> Dict[str, str]:
 
 
 def _post(url: str, payload: Dict[str, Any], timeout: int = 60, key: Optional[str] = None) -> Dict[str, Any]:
-    api_key = key or resolve_key()
+    token, auth_mode = _request_auth(key)
     data = json.dumps(payload, ensure_ascii=False).encode("utf-8")
-    req = urllib.request.Request(url, data=data, headers=_headers(api_key))
+    req = urllib.request.Request(url, data=data, headers=_headers(token, auth_mode))
     try:
         with urllib.request.urlopen(req, timeout=timeout) as resp:
             raw = resp.read().decode("utf-8", "ignore")
@@ -85,6 +116,14 @@ def _post(url: str, payload: Dict[str, Any], timeout: int = 60, key: Optional[st
         return json.loads(raw)
     except json.JSONDecodeError:
         raise LegalApiError("parse", f"返回非 JSON: {raw[:200]}")
+
+
+def _policy_response_ok(body: Dict[str, Any]) -> bool:
+    """policy-data 接口成功判定（2026-12-25 接口调整，接口方未通知）：
+    HTTP 200 + code==200 + **ret in (0, 1)** 均算成功（001–004 的 ret 由 1 改 0）；
+    失败仍为 ret=-1 / code=400（不得只认 ret=1）。005 纯文本无 ret，不走本判定。
+    """
+    return body.get("code") == 200 and body.get("ret") in (0, 1)
 
 
 def filter_policies(
@@ -101,7 +140,7 @@ def filter_policies(
     if filters:
         payload["filters"].update(filters)
     body = _post(POLICY_FILTER, payload, timeout=timeout)
-    if body.get("ret") != 1 or (body.get("code") or 0) != 200:
+    if not _policy_response_ok(body):
         raise LegalApiError("policy-filter", body.get("message") or f"ret={body.get('ret')} code={body.get('code')}", None, body)
     content = body.get("content") or {}
     return [x for x in (content.get("policies") or []) if isinstance(x, dict)]
@@ -109,7 +148,7 @@ def filter_policies(
 
 def query_versions(file_id: str) -> Dict[str, Any]:
     body = _post(POLICY_VERSIONS, {"encryptedFileId": file_id, "searchType": "policy"})
-    if body.get("ret") != 1 or (body.get("code") or 0) != 200:
+    if not _policy_response_ok(body):
         raise LegalApiError("policy-versions", body.get("message") or f"ret={body.get('ret')} code={body.get('code')}", None, body)
     return body.get("content") or {}
 
@@ -119,7 +158,7 @@ def get_content(file_id: str, version_id: Optional[str] = None) -> Dict[str, Any
     if version_id:
         payload = {"encryptedVersionId": version_id, "searchType": "policy"}
     body = _post(POLICY_CONTENT, payload)
-    if body.get("ret") != 1 or (body.get("code") or 0) != 200:
+    if not _policy_response_ok(body):
         raise LegalApiError("policy-content", body.get("message") or f"ret={body.get('ret')} code={body.get('code')}", None, body)
     return body.get("content") or {}
 
@@ -143,11 +182,26 @@ def _validate_download_url(download_url: str) -> str:
 
 def download_text(download_url: str, timeout: int = 90, key: Optional[str] = None) -> str:
     download_url = _validate_download_url(download_url)
-    api_key = key or resolve_key()
-    req = urllib.request.Request(download_url, headers=_headers(api_key))
+    token, auth_mode = _request_auth(key)
+    req = urllib.request.Request(download_url, headers=_headers(token, auth_mode))
     try:
         with urllib.request.urlopen(req, timeout=timeout) as resp:
             return resp.read().decode("utf-8", "ignore")
+    except urllib.error.HTTPError as exc:
+        detail = exc.read().decode("utf-8", "ignore")[:300]
+        raise LegalApiError("download", f"下载失败 HTTP {exc.code}: {detail}", exc.code)
+    except urllib.error.URLError as exc:
+        raise LegalApiError("download", f"下载失败: {exc.reason}")
+
+
+def download_bytes(download_url: str, timeout: int = 90, key: Optional[str] = None) -> bytes:
+    """同 download_text，但返回原始字节（用于 .docx 等附件解析）。"""
+    download_url = _validate_download_url(download_url)
+    token, auth_mode = _request_auth(key)
+    req = urllib.request.Request(download_url, headers=_headers(token, auth_mode))
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            return resp.read()
     except urllib.error.HTTPError as exc:
         detail = exc.read().decode("utf-8", "ignore")[:300]
         raise LegalApiError("download", f"下载失败 HTTP {exc.code}: {detail}", exc.code)

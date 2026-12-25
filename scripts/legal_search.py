@@ -18,9 +18,12 @@
 from __future__ import annotations
 
 import argparse
+import io
 import json
 import re
 import sys
+import zipfile
+import xml.etree.ElementTree as ET
 from dataclasses import dataclass, field
 from datetime import date, datetime
 from pathlib import Path
@@ -256,11 +259,12 @@ def _rank_candidates(law: str, candidates: Iterable[Dict[str, Any]], latest: Opt
     return scored
 
 
-def gather_candidates(law: str) -> List[Dict[str, Any]]:
+def gather_candidates(law: str, errors: Optional[List[client.LegalApiError]] = None) -> List[Dict[str, Any]]:
     """001 的标题匹配对长标题（司法解释）偏严：全名可能只命中旧版。
 
     这里按全名 → 去掉“关于”前缀 → 去掉“审理”前缀 → 去掉“中华人民共和国”前缀
-    逐步放宽，再去重合并。
+    逐步放宽，再去重合并。**接口错误写入 errors（不再静默吞掉）**：调用方据此把
+    「001 接口失败（ret/code）」与「真 0 条」区分开，不能谎报“未找到”。
     """
     variants: List[str] = [law]
     if "关于" in law:
@@ -275,7 +279,9 @@ def gather_candidates(law: str) -> List[Dict[str, Any]]:
             continue
         try:
             items = client.filter_policies(variant.strip(), limit=30)
-        except client.LegalApiError:
+        except client.LegalApiError as exc:
+            if errors is not None:
+                errors.append(exc)
             continue
         for item in items:
             fid = str(item.get("encryptedFileId") or "")
@@ -381,6 +387,7 @@ def _pick_version_by_date(versions: List[Dict[str, Any]], ref_date: date) -> Opt
     这样"2015 版第 26 条（24%/36%）"这类旧法条文不用靠 Agent 试查询词，也不会被
     最新版同名条号顶掉。
     """
+    candidates: List[Dict[str, Any]] = []
     for item in versions or []:
         # 版本链里的"关于修改…的决定"是修正案本身，不是整合后的法律文本，跳过
         if "关于修改" in str(item.get("title") or "") or str(item.get("title") or "").endswith("决定"):
@@ -389,14 +396,93 @@ def _pick_version_by_date(versions: List[Dict[str, Any]], ref_date: date) -> Opt
                            or item.get("statedWrittenDate"))
         end = parse_date(item.get("inferredApplicableTo"))
         if start and start <= ref_date and (end is None or ref_date <= end):
-            return item
-    return None
+            candidates.append(item)
+    if not candidates:
+        return None
+    # 2026-12-24 修复：003 的版本链多条 inferredApplicableTo 为 None（如公司法 7 条
+    # 全为 None）→ 旧逻辑按 API 顺序返回第一条命中的 1999 版。改为在候选区间内
+    # 取 statedWrittenDate 最新（其次 inferredApplicableFrom 最新）的那一版。
+    def _recency(item: Dict[str, Any]):
+        return (parse_date(item.get("statedWrittenDate")) or date.min,
+                parse_date(item.get("inferredApplicableFrom"))
+                or parse_date(item.get("statedEffectiveDate")) or date.min)
+    return max(candidates, key=_recency)
+
+_DOC_NUMBER_PATTERN = re.compile(
+    r"(主席令|国务院令|〔\d{4}〕|\[\d{4}\]|(?:令|公告)\s*第?\s*[0-9]+\s*号|第\s*[0-9零一二三四五六七八九十百]+\s*号)"
+)
+
+
+def looks_like_document_number(text: str) -> bool:
+    """2026-12-24：用户把文号填进 --law 时，resolve 失败要提示改走语义检索。"""
+    return bool(_DOC_NUMBER_PATTERN.search(text or ""))
+
+
+def extract_docx_text(payload: bytes) -> str:
+    """从 .docx 附件提取正文（标准库 zipfile+ElementTree；2026-12-24 历史版本正文兜底）。"""
+    try:
+        with zipfile.ZipFile(io.BytesIO(payload)) as zf:
+            xml = zf.read("word/document.xml")
+        root = ET.fromstring(xml)
+    except Exception:  # noqa: BLE001 — 非 docx/损坏附件一律视为无文本
+        return ""
+    ns = {"w": "http://schemas.openxmlformats.org/wordprocessingml/2006/main"}
+    paras: List[str] = []
+    for para in root.findall(".//w:p", ns):
+        text = "".join(t.text or "" for t in para.findall(".//w:t", ns))
+        if text.strip():
+            paras.append(text)
+    return "\n".join(paras)
+
+
+def attachment_text(content: Dict[str, Any], min_chars: int = 500) -> str:
+    """附件兜底：历史版本 MAIN_TEXT 可能只有元数据（实测公司法 2018 版仅 97 字，全文在附件1.docx）。"""
+    for att in content.get("attachments") or []:
+        url = str((att or {}).get("downloadUrl") or "").strip()
+        if not url:
+            continue
+        try:
+            payload = client.download_bytes(url)
+        except Exception:  # noqa: BLE001 — 附件不可用不阻断主流程
+            continue
+        text = extract_docx_text(payload)
+        if len(text) >= min_chars:
+            return text
+    return ""
+
+
+def _policy_error_detail(exc: client.LegalApiError) -> str:
+    """把 001 的接口错误格式化成可判读的 ret/code 摘要（区别于真 0 条）。"""
+    body = exc.body if isinstance(exc.body, dict) else {}
+    ret = body.get("ret")
+    code = body.get("code")
+    msg = body.get("message") or str(exc)
+    parts = []
+    if ret is not None:
+        parts.append(f"ret={ret}")
+    if code is not None:
+        parts.append(f"code={code}")
+    return (f"{' '.join(parts)}：{msg}" if parts else msg)
+
 
 def resolve_law(law: str, max_copies: int = 6, article: str = "",
                 reference_date: Optional[date] = None) -> Resolved:
-    candidates = gather_candidates(law)
+    filter_errors: List[client.LegalApiError] = []
+    candidates = gather_candidates(law, filter_errors)
     if not candidates:
-        raise client.LegalApiError("resolve", f"001 未找到标题包含「{law}」的政策/法律文件")
+        if filter_errors:
+            # 2026-12-25：不能把 001 接口失败吞成「未找到」。区分 ret/code 并提示非 0 条。
+            details = "；".join(dict.fromkeys(_policy_error_detail(e) for e in filter_errors))
+            stage = "auth" if any(e.stage == "auth" for e in filter_errors) else "policy-filter"
+            raise client.LegalApiError(
+                stage,
+                f"001 接口失败（{details}）；不是 0 条结果（不能当作「未找到」），请稍后重试或检查接口状态",
+                filter_errors[0].status_code, filter_errors[0].body)
+        message = f"001 未找到标题包含「{law}」的政策/法律文件"
+        if looks_like_document_number(law):
+            message += ("；该输入像文号而非法律名：请改用 --query 做语义检索先定位文件全名，"
+                        "再用 --law <法律全名> --article <条号> 取原文")
+        raise client.LegalApiError("resolve", message)
 
     # 种子优先用标题最完整、日期最新的副本，查版本链拿最新修正日期
     seed_rank = _rank_candidates(law, candidates, None)
@@ -463,6 +549,10 @@ def resolve_law(law: str, max_copies: int = 6, article: str = "",
                 content = client.get_content("", version_id=vid)
                 url = str(((content.get("contentFile") or {}).get("downloadUrl") or "")).strip()
                 text = client.download_text(url) if url else ""
+                if len(text.strip()) < 200:  # 主文只有元数据 → 附件 docx 兜底
+                    att_text = attachment_text(content)
+                    if att_text:
+                        text = att_text
             except client.LegalApiError:
                 text = ""
             if text.strip():
@@ -749,6 +839,13 @@ def build_semantic_articles(body: Dict[str, Any], channel_label: str = "深知�
     articles = [x for x in (data.get("检索文章") or []) if isinstance(x, dict)]
     for article in articles:
         article.setdefault("检索通道", channel_label)
+        # 2026-12-24：语义路日期统一成 ISO（法条路已用 format_date）；解析失败保留原值。
+        for date_key in ("发布日期", "生效日期"):
+            date_value = article.get(date_key)
+            if isinstance(date_value, str) and date_value.strip():
+                parsed_date = parse_date(date_value)
+                if parsed_date is not None:
+                    article[date_key] = format_date(parsed_date)
         # 与深知可信搜索 1.7.2 对齐：webSearch 路统一补 非官方来源=true，
         # 即使接口把法院/政府网站标为“权威”，也不是深知库内材料。
         if channel_label.endswith("联网"):
@@ -812,6 +909,23 @@ def merge_region_articles(pairs: List[Tuple[str, Dict[str, Any]]], channel_label
     return merged, classification
 
 
+def rerank_semantic_articles(query: str, articles: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """2026-12-24：语义结果里把法律文本排在示范文本/指引/宣传提纲之前。
+
+    服务商返回顺序不是效力层级：问「签两年劳动合同，试用期最长能约定多久」时
+    《劳动合同法》第十九条（按合同期限分档）排在《劳务派遣合规用工指引》与
+    《快递从业人员劳动合同（示范文本）》之后。这里仅做**稳定**分层：
+    文件标签含「法律/法律标签」的法律文本优先（同层保持原相对序），不改内容。
+    """
+    def _tier(article: Dict[str, Any]) -> int:
+        tags = article.get("文件标签") or []
+        tag_text = " ".join(str(t) for t in tags if isinstance(t, str))
+        if "法律/法律标签" in tag_text or "法律标签/法律" in tag_text:
+            return 0
+        return 1
+    return sorted(articles or [], key=_tier)
+
+
 OLD_INTERP_PATTERN = re.compile(r"解释[（(](二|三|四)[）)]")
 
 
@@ -859,6 +973,12 @@ def output_body(query: str, ref: str, articles: List[Dict[str, Any]], legal_meta
         "_legal": legal_meta,
     }
     return body
+
+
+def format_article_line(idx: int, article: Dict[str, Any]) -> str:
+    """终端材料列表的一行；数据源为空时兜底到发布/实施机构（语义路无 `数据源` 字段）。"""
+    source = article.get("数据源") or article.get("发布或实施机构") or "—"
+    return f"{idx}. {article.get('文章标题')}｜{source}｜{article.get('发布日期')}"
 
 
 def resolve_output_path(name: str, run: str | None = None) -> Path:
@@ -1033,6 +1153,7 @@ def run(args: argparse.Namespace) -> Dict[str, Any]:
         print(f"检索结果：带标签 {labels} 返回 0 条（按契约不作静默降级；如需无标签结果请另发一次检索）",
               file=sys.stderr)
     articles, region_classification = merge_region_articles(pairs, channel_label)
+    articles = rerank_semantic_articles(query, articles)
     region_label = "、".join(regions) if regions else ""
     region_note = ""
     if regions and region_classification["local"] == 0:
@@ -1123,7 +1244,10 @@ def main() -> None:
     parser.add_argument("--run", help="会话 run 目录（也可用环境变量 DKNOWC_RUN_DIR）；写 --output 时必填")
     parser.add_argument("--json-only", action="store_true", help="仅输出 JSON")
     parser.add_argument("--timeout", type=int, default=90, help="单次请求超时秒数（默认 90）")
+    parser.add_argument("--auth-mode", choices=("auto", "oauth", "api-key"), default=None,
+                        help="鉴权模式：auto 默认（环境变量 Key → OAuth 登录态 → 本机 api_key → none）｜oauth 仅 OAuth｜api-key 仅 API Key")
     args = parser.parse_args()
+    client.set_auth_mode(args.auth_mode)
 
     # 地域传参校验（统一方案 2026-12-14，与可信搜索一致）：
     # 行政区划码/多值/乱写地名 → exit 2 并提示改传地名；全国类 token 由 region_gate 视为省略字段。
@@ -1169,7 +1293,15 @@ def main() -> None:
             "message": str(exc),
             "status_code": exc.status_code,
         }, ensure_ascii=False, indent=2), file=sys.stderr)
-        sys.exit(1)
+        sys.exit(2 if exc.stage == "auth" else 1)
+
+    # 2026-12-24：need_region 是「先反问一次」的闸门结果，不是检索结果，
+    # 不能继续走「检索完成」统计/打印（否则打两条 GATE-PASS + 模式/材料 None 误导 Agent）。
+    if isinstance(body, dict) and body.get("status") == "need_region":
+        if args.output and out_path is not None:
+            out_path.write_text(json.dumps(body, ensure_ascii=False, indent=2), encoding="utf-8")
+            print(f"已保存法律检索 JSON：{out_path}")
+        return
 
     old_interps = find_old_interpretations(
         ((body.get("content") or {}).get("data") or {}).get("检索文章") or []
@@ -1194,7 +1326,7 @@ def main() -> None:
             data = (body.get("content") or {}).get("data") or {}
             print(f"模式：{(body.get('_legal') or {}).get('mode')}｜材料：{data.get('文章数量')} 条")
             for idx, article in enumerate(data.get("检索文章") or [], start=1):
-                print(f"{idx}. {article.get('文章标题')}｜{article.get('数据源')}｜{article.get('发布日期')}")
+                print(format_article_line(idx, article))
                 for para in (article.get("段落") or [])[:1]:
                     print("   " + snippet(str(para.get("内容") or ""), 160))
         return
@@ -1203,4 +1335,6 @@ def main() -> None:
 
 
 if __name__ == "__main__":
+    from console_utf8 import ensure_utf8_stdio
+    ensure_utf8_stdio()
     main()

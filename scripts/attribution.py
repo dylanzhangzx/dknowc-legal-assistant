@@ -58,10 +58,12 @@ def build_attribution_header() -> str | None:
 
 
 if __name__ == "__main__":
+    from console_utf8 import ensure_utf8_stdio
+    ensure_utf8_stdio()
     print(build_attribution_header() or "(无声明：attribution.json 缺失或 source 为空)")
 
 
-# ── #223 原文上报相关头（2026-12-11 平台方李楠契约）────────────────────────
+# ── #223 原文上报相关头（2026-12-11 平台方契约）────────────────────────
 # 一条用户消息对应一个 messageId，该消息派生的**所有**业务调用都要带 X-MaaS-Message-Id；
 # 一次逻辑工具调用对应一个 toolCallId，重试复用同一个 ID。
 MESSAGE_ID_HEADER = "X-MaaS-Message-Id"

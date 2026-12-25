@@ -68,6 +68,7 @@
 - `calculation`：分两种，都必须先跑脚本、把输出原样写进答案，不得心算。
   - 日期/利息：用 `scripts/calc_period.py`，台账带 `tool=calc_period.py`、`convention`、`start/end/principal/annual_rate`，写回 `days/interest`；合计类用 `aggregate_of` 指向分项 claim。
   - 纯算术（经济补偿年限折算、年假 300%、比例/倍数、封顶）：用 `scripts/calc_legal.py`，台账带 `tool=calc_legal.py`、`mode`、`inputs`，写回 `amount/months_factor/total/additional/value` 中至少一项。经济补偿用 `mode=severance`，`inputs` 写 `monthly_wage/years/months`（月数 0-11），脚本按“满年 + 满 6 个月按 1 年 + 不满 6 个月按 0.5”算折算月数；已触发三倍社平封顶时再传 `capped_wage`，脚本按 12 年封顶。 诉讼费速算用 `mode=court-fee`，`inputs` 写 `claim_amount`（可加 `halved: true` 按简易程序/调解减半），《诉讼费用交纳办法》第十三条分段累计，结果写回 `value`。
+  - **纯算术题也必须先有法条依据（2026-12-24）**：先用 `legal_search.py --law <法名> --article <条号>`（或语义检索）取到依据条文（如经济补偿→《劳动合同法》第四十七条；未休年假→《职工带薪年休假条例》第五条）作为可绑定材料，再跑 `calc_legal.py`、答案挂 `[n]`。**不得零材料直接渲染**（渲染器会 exit 10「无可绑定角标」）。检索 0 条时按数据缺口说明，不得编造依据、不得出「已核验」报告；不要反复换查询词硬凑。
 - `negative`：只能写“截至YYYY-MM-DD，公开渠道未见/未检索到……”，不能写“未上调/未发生/不存在”；必须记录 `coverage`（查了哪些渠道）。
 - `inference`：从定义、原则推到具体对象/业态的结论。必须写“通常/一般/以属地……认定为准”，不能写“属于/就是”。
 - `external`：外部公开数值/事实。必须写 `source_nature`（政府网站/官方媒体/次级媒体/未知；无法判断写“未知”，不要合并成“次级媒体/未知”）、`as_of`、`jurisdiction`（来源地域）和 `question_jurisdiction`（问题地域）；两者不一致且都不是“全国/国家”时不得使用。只有次级媒体或未知来源时，必须同时写 `official_value` 或“未见正式文件、待核验”的 `wording`，不能把媒体数值直接当第一结论。
