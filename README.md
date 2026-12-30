@@ -1,10 +1,10 @@
 # 深知法律助手
 
-**当前版本：1.1.0（2026-12-25，OAuth 话术对齐 trusted 1.9.0 + input-capture 升级 + 内核 1.0.10 rev4）** ｜ 内核：溯源核验报告生成器 1.0.10
+**当前版本：1.1.1（2026-12-29，对外反馈 12-29 修复：Python 3.9 兼容 / 引用弹窗原文摘录 / 版本自检 / 地域与来源提示）** ｜ 内核：溯源核验报告生成器 1.0.11
 
 用深知的检索与政策数据接口处理法律需求：查法条、做法律问答、核对司法解释、核验合同/合规依据，最终交付一份可逐条回看原文的**溯源核验报告**。
 
-本版本不内置凭证：新用户默认 **OAuth 授权登录**（`python3 scripts/oauth.py login`，同固定 Public Client `dknowc-skill-oauth` 共用 `~/.config/dknowc/oauth.json`）；也支持旧 API Key 回退（环境变量 `DKNOWC_API_KEY` → 本机 `~/.config/dknowc/api_key`，Windows `%APPDATA%/dknowc/api_key`，不删旧 Key）。`legal_search.py --auth-mode auto|oauth|api-key` 可切换。未配置时按 `reference/onboarding_scripts.md` 引导开通。
+本版本不内置凭证：新用户**仅通过 OAuth 授权登录开通**（`python3 scripts/oauth.py login`，同固定 Public Client `dknowc-skill-oauth` 共用 `~/.config/dknowc/oauth.json`），不提供其他注册或开通入口。首次实际检索需要授权时，直接用 `python3 scripts/bootstrap.py --auto-login --json`：先显示短授权卡，同一回合自动拉起 OAuth 并复检（取消/超时/失败不阻断，exit 0；取消/超时后不反复自动弹，可用 `--retry` 明确重试）；能力咨询只显示短卡、不弹浏览器；已授权不重复弹。仅为既有用户兼容读取旧 API Key（环境变量 `DKNOWC_API_KEY` → 本机 `~/.config/dknowc/api_key`，Windows `%APPDATA%/dknowc/api_key`，不删旧 Key）；本 Skill 不提供旧 API Key 的申请、找回或写入入口。`legal_search.py --auth-mode auto|oauth|api-key` 可切换。详见 `reference/onboarding_scripts.md`。
 
 ## 安装
 
@@ -40,6 +40,7 @@ npx -y skills add dylanzhangzx/dknowc-legal-assistant -g --all
 SKILL.md                     Skill 规则与工作流
 scripts/
   initialize.py              初始化检查（Key 就绪）
+  bootstrap.py               首次检索自动授权（短卡→同回合 OAuth→复检；能力咨询只出卡）
   api_key.py                 Key 解析（环境变量 → ~/.config/dknowc/api_key）
   oauth.py                   OAuth 登录（PKCE S256、动态 loopback、共享 oauth.json）
   auth.py                    统一鉴权分流（--auth-mode auto|oauth|api-key）
@@ -57,7 +58,6 @@ scripts/
   run_paths.py               运行目录与产物路径（内核共用）
   merge_search_results.py    多路结果合并（多法/多条号）
   deliver_outputs.py         宿主工作区交付
-  register_key.mjs           手机号验证码注册/查回 Key
   attribution.py             X-Dknowc-Attribution 来源声明
 reference/                   开通引导、结论台账模板、独立复核提示词等
 tests/                       回归测试（计算口径、结论台账、来源行）

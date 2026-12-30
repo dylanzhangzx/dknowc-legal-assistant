@@ -274,6 +274,36 @@ def run_workbuddy_workspace(run_dir: Path) -> Path | None:
     return None
 
 
+def workspace_root_from_run(path: Path) -> Path | None:
+    """从 <工作区>/runs/<任务> 反推工作区根目录（2026-12-29 反馈）。
+
+    非 WorkBuddy 宿主没有时间戳工作区，但 run 目录通常在 <工作区>/runs/<任务>；
+    用户在工作区根目录找不到落在 runs/<子目录>/ 的报告，这里统一回到工作区根目录交付。
+    """
+    try:
+        parts = path.resolve().parts
+    except OSError:
+        return None
+    for i in range(len(parts) - 1, 0, -1):
+        if parts[i] == "runs" and i > 0:
+            candidate = Path(*parts[:i])
+            if candidate.is_dir() and not in_skill_tree(candidate):
+                return candidate
+    return None
+
+
+def auto_dest_from_run(run_dir: Path, host: str) -> Path | None:
+    """从 run 目录自动推断交付根（2026-12-29）。
+
+    WorkBuddy 时间戳工作区优先；非 WorkBuddy 的 <工作区>/runs/<任务> 回到工作区根。
+    **豆包宿主例外**：其 detect_dest 有独立会话 outputs 规则，不能被通用 runs 上推截胡。
+    """
+    derived = run_workbuddy_workspace(run_dir)
+    if derived is None and host != "doubao":
+        derived = workspace_root_from_run(run_dir)
+    return derived
+
+
 def cwd_workbuddy_workspace() -> Path | None:
     """当前目录所在的 WorkBuddy 时间戳工作区；不在任何工作区内返回 None。
 
@@ -375,8 +405,10 @@ def detect_dest(explicit_dest: str | None, host: str) -> tuple[Path | None, bool
 
     cwd = Path.cwd().resolve()
     if not in_skill_tree(cwd):
-        # 当前目录在 skill 目录树之外，视为宿主工作区；已有 outputs/ 子目录时对齐
-        dest = cwd / "outputs" if (cwd / "outputs").is_dir() else cwd
+        # 当前目录在 skill 目录树之外，视为宿主工作区；若在 <工作区>/runs/<任务> 内，
+        # 先回到工作区根目录（2026-12-29 反馈：此前会把产物复制进 runs/<任务>/，用户找不到）。
+        base = (workspace_root_from_run(cwd) if host != "doubao" else None) or cwd
+        dest = base / "outputs" if (base / "outputs").is_dir() else base
         return dest, True, "cwd", False, []
 
     # 宿主身份未知：不复制、不要求 --dest，交付物保留在 skill 输出目录
@@ -511,7 +543,7 @@ def main() -> int:
 
     # 2026-12-17：并发会话下自动探测会判歧义；run 目录已能反推工作区，优先用它，避免白跑一轮。
     if not args.dest:
-        _derived = run_workbuddy_workspace(run_dir)
+        _derived = auto_dest_from_run(run_dir, host)
         if _derived is not None:
             args.dest = str(_derived)
 

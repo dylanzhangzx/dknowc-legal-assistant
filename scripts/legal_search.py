@@ -218,6 +218,60 @@ class Resolved:
     evaluated: List[CopyEval]
     article: str = ""
     status_fallback: bool = False
+    latest_amendment_date: Optional[date] = None
+
+
+PRIMARY_SOURCE_SUFFIXES = (
+    "npc.gov.cn", "flk.npc.gov.cn", "court.gov.cn", "spp.gov.cn", "moj.gov.cn",
+)
+PRIMARY_SOURCE_EXACT = ("gov.cn", "www.gov.cn")
+
+
+def source_tier(url: str) -> int:
+    """来源层级：2=全国人大/国家法律法规数据库/中国政府网/两高/司法部等一手站点；
+    1=其他政府网站（多为地方机构转载）；0=非政府站点。2026-12-29 反馈。"""
+    host = host_of(url).lower()
+    if not host:
+        return 1
+    if host in PRIMARY_SOURCE_EXACT or any(host == suf or host.endswith("." + suf) for suf in PRIMARY_SOURCE_SUFFIXES):
+        return 2
+    if host.endswith("gov.cn"):
+        return 1
+    return 0
+
+
+def source_tier_label(tier: int) -> str:
+    return {2: "一手权威源", 1: "地方政府/部门网站", 0: "非政府站点"}.get(tier, "未知来源")
+
+
+def _amendment_decision_dates(law: str, candidates: Iterable[Dict[str, Any]]) -> List[date]:
+    """从 001 候选里找「关于修改〈本法〉的决定 / 本法修正案」的成文日期。
+
+    003 版本链有时停在旧修订日（如《未成年人保护法》停在 2020-10-17），但 001 已收录
+    2024-04-26 修改决定。这里只提取日期用于版本提示，不把修改决定当正文候选。
+    """
+    core = norm_title(law.replace("最高人民法院", "").replace("最高人民检察院", "").replace("中华人民共和国", ""))
+    if not core:
+        return []
+    dates: List[date] = []
+    for c in candidates:
+        raw_title = str(c.get("title") or "")
+        t = norm_title(raw_title)
+        if core not in t:
+            continue
+        if not any(w in t for w in ("修改", "修正", "修订")):
+            continue
+        if not any(w in t for w in ("决定", "修正案")):
+            continue
+        extra = t.replace(core, "")
+        # 排除宣传/学习/征求意见类通知与派生文件，只认「关于修改〈本法〉的决定」或「本法修正案」。
+        if any(w in t for w in ("通知", "报告", "意见", "宣传", "学习", "贯彻", "解读",
+                                "问答", "草案", "征求", "实施条例", "实施细则", "实施办法")):
+            continue
+        d = parse_date(c.get("writtenDate"))
+        if d and d not in dates:
+            dates.append(d)
+    return dates
 
 
 def _rank_candidates(law: str, candidates: Iterable[Dict[str, Any]], latest: Optional[date]) -> List[CopyEval]:
@@ -237,14 +291,15 @@ def _rank_candidates(law: str, candidates: Iterable[Dict[str, Any]], latest: Opt
         bad = bad_title_extra(str(c.get("title") or ""), law)
         written = parse_date(c.get("writtenDate"))
         length = int(c.get("contentLength") or 0)
-        score = ts * 10 + min(length / 10000.0, 5.0)
+        tier = source_tier(str(c.get("sourceUrl") or c.get("url") or ""))
+        score = ts * 10 + min(length / 10000.0, 5.0) + tier * 6
         if bad:
             score -= 15
         if status == "EXPIRED_OR_REPEALED":
             score -= 8
         if latest and written == latest:
             score += 20
-        reason = f"标题匹配{ts}/10"
+        reason = f"标题匹配{ts}/10；来源层级={source_tier_label(tier)}"
         if latest and written == latest:
             reason += f"；成文日期=最新修正日{format_date(latest)}"
         if bad:
@@ -487,7 +542,25 @@ def resolve_law(law: str, max_copies: int = 6, article: str = "",
     # 种子优先用标题最完整、日期最新的副本，查版本链拿最新修正日期
     seed_rank = _rank_candidates(law, candidates, None)
     if not seed_rank:
-        raise client.LegalApiError("resolve", f"「{law}」的候选均被标题规则排除")
+        titles: List[str] = []
+        for c in candidates:
+            t = str(c.get("title") or "").strip()
+            if t and t not in titles:
+                titles.append(t)
+        has_derivation = any(
+            any(w in t for w in ("实施条例", "实施细则", "实施办法", "细则"))
+            for t in titles
+        )
+        if has_derivation or titles:
+            sample = "、".join(f"《{t}》" for t in titles[:3])
+            message = (
+                f"「{law}」库内未收录本体：001 只返回 {sample} 等派生/相关文件，均被标题规则排除；"
+                "可改用语义检索 --query 尝试定位，或到国家法律法规数据库（https://flk.npc.gov.cn）"
+                "／中国政府网（https://www.gov.cn）核对官方原文"
+            )
+        else:
+            message = f"「{law}」的候选均被标题规则排除；可改用 --query 尝试定位，或到官方站点核对原文"
+        raise client.LegalApiError("resolve", message)
     # 种子要挑“标题最完整 + 成文日期最新”的副本：同一部法的多个镜像里，旧版可能更长，
     # 只按长度会拿到旧版，进而把 003 的最新修正日期也带错。
     seed_eval = max(
@@ -540,6 +613,11 @@ def resolve_law(law: str, max_copies: int = 6, article: str = "",
         versions = []
         latest = None
 
+    amendment_dates = _amendment_decision_dates(law, candidates)
+    latest_amendment: Optional[date] = max(amendment_dates) if amendment_dates else None
+    if latest_amendment and latest and latest_amendment <= latest:
+        latest_amendment = None
+
     # 基准日选版本（2026-11-05）：查旧法/跨期问题时按 003 的适用区间取当时文本。
     if reference_date:
         chosen = _pick_version_by_date(versions, reference_date)
@@ -581,6 +659,7 @@ def resolve_law(law: str, max_copies: int = 6, article: str = "",
                     marker=format_date(vdate) if vdate else "",
                     evaluated=[item], article=normalize_article(article) if article else "",
                     status_fallback=False,
+                    latest_amendment_date=latest_amendment,
                 )
 
     ranked = _rank_candidates(law, candidates, latest)
@@ -599,6 +678,7 @@ def resolve_law(law: str, max_copies: int = 6, article: str = "",
         evaluated=evaluated,
         article=normalize_article(article) if article else "",
         status_fallback=status_fallback,
+        latest_amendment_date=latest_amendment,
     )
 
 
@@ -791,6 +871,24 @@ def build_statute_article(resolved: Resolved, segments: List[Tuple[str, str]]) -
     sel = resolved.selected
     cand = sel.candidate
     source_url = str(cand.get("sourceUrl") or "")
+    tier = source_tier(source_url)
+    amendment_date = resolved.latest_amendment_date
+    amendment_note = ""
+    if amendment_date:
+        amendment_note = (
+            f"；另有 {format_date(amendment_date)} 修改决定"
+            f"（库内当前合并本为 {resolved.marker or '未知'}，修改决定未并入正文）"
+        )
+    if sel.marker_hit and resolved.marker:
+        version_check = f"原文含最新修正日 {resolved.marker}{amendment_note}"
+    else:
+        version_check = f"原文取自库内全文{amendment_note}"
+    source_note = None
+    if tier < 2:
+        source_note = (
+            f"当前选本来自{source_tier_label(tier)}（{host_of(source_url) or '未知站点'}），"
+            "非全国人大/国家法律法规数据库/中国政府网一手站点，建议核对官网原文"
+        )
     return {
         "文章Id": str(cand.get("encryptedFileId") or ""),
         "文章类型": "policy",
@@ -808,18 +906,15 @@ def build_statute_article(resolved: Resolved, segments: List[Tuple[str, str]]) -
         "版本标记": resolved.marker,
         "版本标记命中": bool(sel.marker_hit),
         "版本状态存疑": bool(resolved.status_fallback),
-        "版本状态说明": (
-            f"正文含最新修正日 {resolved.marker}" if sel.marker_hit and resolved.marker
-            else "原文取自库内全文"
-        ),
+        "版本状态说明": version_check,
+        "最新修正日": format_date(amendment_date or resolved.latest_version_date),
         "历次版本数": len(resolved.versions),
         "选本依据": sel.reason + ("；无更好副本，采用库内全文" if resolved.status_fallback else ""),
         # 交付物不做版本状态评价（2026-11-05 定稿）：数据层返回什么就按生效状态使用，
         # 版本相关的数据问题走独立的数据问题报告，不体现在 skill 输出里。
-        "核验": (
-            f"原文含最新修正日 {resolved.marker}" if resolved.marker
-            else "原文取自库内全文"
-        ),
+        "核验": version_check,
+        "来源层级": source_tier_label(tier),
+        "来源提示": source_note,
         "检索通道": "深知可信搜索",
         "检索类型": "legal-statute",
         "段落": [
@@ -924,6 +1019,102 @@ def rerank_semantic_articles(query: str, articles: List[Dict[str, Any]]) -> List
             return 0
         return 1
     return sorted(articles or [], key=_tier)
+
+
+def _law_key_from_title(title: str) -> str:
+    text = str(title or "").strip()
+    for sep in (" - ", " — ", "｜", "|"):
+        if sep in text:
+            text = text.split(sep)[-1].strip()
+    key = norm_title(text)
+    if key.endswith(("法", "典", "条例", "规定", "办法", "细则", "解释")):
+        return key
+    return ""
+
+
+def annotate_same_law_versions(articles: List[Dict[str, Any]]) -> List[str]:
+    """同法异版标注（2026-12-29 反馈）：语义结果同时召回旧版转载时，按发布日期把
+    较早的条目标为历史版本，避免新旧两版条文混用。只加提示，不删结果。"""
+    groups: Dict[str, List[Dict[str, Any]]] = {}
+    for article in articles:
+        key = _law_key_from_title(str(article.get("文章标题") or ""))
+        if key:
+            groups.setdefault(key, []).append(article)
+    notes: List[str] = []
+    for items in groups.values():
+        if len(items) < 2:
+            continue
+
+        def _when(a: Dict[str, Any]) -> str:
+            return str(a.get("发布日期") or a.get("生效日期") or "")
+
+        dated = [a for a in items if _when(a)]
+        if len(dated) < 2:
+            continue
+        dated.sort(key=_when)
+        newest_date = _when(dated[-1])
+        for article in dated[:-1]:
+            old_date = _when(article)
+            if old_date == newest_date:
+                continue
+            article["版本状态"] = "同法历史版本"
+            article["相邻版本"] = f"同法另有 {newest_date} 版（本条为 {old_date}）"
+            prev = str(article.get("核验") or "").strip()
+            add = f"同法历史版本（{old_date}），现行版本见同组 {newest_date}"
+            article["核验"] = add + ("；" + prev if prev else "")
+            notes.append(f"{article.get('文章标题')}（{old_date}）")
+    return notes
+
+
+NOTICE_TITLE_RE = re.compile(r"(采购|询价|招标|中标|成交|需求公告|结果公告|公告|通知|公示|批复)")
+LEGISLATION_TAILS = ("法", "典", "条例", "规定", "办法", "细则", "解释", "决定")
+
+
+def is_legislation_article(article: Dict[str, Any]) -> bool:
+    title = norm_title(str(article.get("文章标题") or ""))
+    tags = " ".join(str(t) for t in (article.get("文件标签") or []))
+    if "法律/法律标签" in tags or "法律标签/法律" in tags:
+        return True
+    if NOTICE_TITLE_RE.search(title) and not title.endswith(("法", "典")):
+        return False
+    return bool(title) and title.endswith(LEGISLATION_TAILS)
+
+
+_NOTICE_SUFFIX_RE = re.compile(r"((?:询价|招标|竞争性磋商|中标|成交|采购|项目|需求公告|结果公告|公告|通知|公示)+)$")
+
+
+def notice_family_key(article: Dict[str, Any]) -> Tuple[str, str]:
+    """同源 + 同一标题主体才算同一公告家族（不能只看后缀；2026-12-29 复核修复）。
+
+    例：「关于甲项目采购公告」「关于乙项目采购公告」主体不同，不是重复；
+    同一发布站点且正文主体相同的多条同后缀公告，才可折叠为 1 条代表。
+    """
+    title = norm_title(str(article.get("文章标题") or ""))
+    m = _NOTICE_SUFFIX_RE.search(title)
+    suffix = m.group(1) if m else title[-12:]
+    stem = title[:m.start()].strip() if m else title[:-12]
+    source = str(article.get("数据源") or article.get("来源") or article.get("来源站点")
+                 or article.get("发布或实施机构") or "").strip()
+    if not source:
+        url = str(article.get("源网址") or article.get("url") or "")
+        source = host_of(url) if url else ""
+    return (source, stem or suffix)
+
+
+def collapse_duplicate_notices(articles: List[Dict[str, Any]]) -> Tuple[List[Dict[str, Any]], int]:
+    """非立法类公告同源去重（2026-12-29 反馈）：同源同主体同后缀的公告只留 1 条代表。"""
+    kept: List[Dict[str, Any]] = []
+    families: Dict[Tuple[str, str], int] = {}
+    dropped = 0
+    for article in articles:
+        family = notice_family_key(article)
+        if family in families:
+            families[family] += 1
+            dropped += 1
+            continue
+        families[family] = 1
+        kept.append(article)
+    return kept, dropped
 
 
 OLD_INTERP_PATTERN = re.compile(r"解释[（(](二|三|四)[）)]")
@@ -1076,7 +1267,9 @@ def run(args: argparse.Namespace) -> Dict[str, Any]:
             "articles": [normalize_article(s) for s in article_specs],
             "missing_articles": missing,
             "latest_version_date": resolved.marker,
+            "latest_amendment_date": format_date(resolved.latest_amendment_date) if resolved.latest_amendment_date else None,
             "versions_count": len(resolved.versions),
+            "selected_source_tier": source_tier_label(source_tier(str(resolved.selected.candidate.get("sourceUrl") or ""))),
             "selected_file_id": str(resolved.selected.candidate.get("encryptedFileId") or ""),
             "selected_source": str(resolved.selected.candidate.get("sourceUrl") or ""),
             "selected_status": str(resolved.selected.candidate.get("validityStatus") or ""),
@@ -1090,6 +1283,7 @@ def run(args: argparse.Namespace) -> Dict[str, Any]:
                     "score": round(e.score, 2),
                     "marker_hit": e.marker_hit,
                     "article_hit": e.article_hit,
+                    "source_tier": source_tier(str(e.candidate.get("sourceUrl") or "")),
                     "reason": e.reason,
                 }
                 for e in resolved.evaluated
@@ -1154,6 +1348,19 @@ def run(args: argparse.Namespace) -> Dict[str, Any]:
               file=sys.stderr)
     articles, region_classification = merge_region_articles(pairs, channel_label)
     articles = rerank_semantic_articles(query, articles)
+    _raw_article_count = len(articles)
+    # 2026-12-29 反馈：同法异版（旧版转载）标注，提示版本差异。
+    version_notes = annotate_same_law_versions(articles)
+    # 2026-12-29 反馈：全为非立法类公告时折叠同源同后缀公告，并提示改走精确模式。
+    notice_collapsed = 0
+    only_notices = bool(articles) and not any(is_legislation_article(a) for a in articles)
+    if only_notices:
+        families: Dict[Tuple[str, str], int] = {}
+        for _a in articles:
+            _fam = notice_family_key(_a)
+            families[_fam] = families.get(_fam, 0) + 1
+        if max(families.values(), default=0) >= 3:
+            articles, notice_collapsed = collapse_duplicate_notices(articles)
     region_label = "、".join(regions) if regions else ""
     region_note = ""
     if regions and region_classification["local"] == 0:
@@ -1174,6 +1381,16 @@ def run(args: argparse.Namespace) -> Dict[str, Any]:
         except Exception:
             pass
     data = (body.get("content") or {}).get("data") or {}
+    semantic_note = "语义模式用于确定法律/候选材料；拿到法律名与条号后应再用 --law/--article 取精确原文"
+    if only_notices:
+        semantic_note += (
+            f"；本次语义召回 {_raw_article_count} 条全为非立法类公告"
+            + (f"（已按同源同后缀折叠 {notice_collapsed} 条）" if notice_collapsed else "")
+            + "，未命中法律条文：请改用 --law <法律全名> --articles <条号> 精确取原文，"
+              "或按降级链路用宿主 WebSearch 补搜"
+        )
+    if version_notes:
+        semantic_note += f"；同法旧版已标注：{'、'.join(version_notes[:3])}"
     meta = {
         "mode": "semantic",
         "query": query,
@@ -1181,7 +1398,11 @@ def run(args: argparse.Namespace) -> Dict[str, Any]:
         "search_channel": search_channel or None,
         "tid": body.get("tid") or "",
         "article_count": len(articles),
-        "note": "语义模式用于确定法律/候选材料；拿到法律名与条号后应再用 --law/--article 取精确原文",
+        "article_count_raw": _raw_article_count,
+        "notice_collapsed": notice_collapsed,
+        "only_notices": only_notices,
+        "same_law_version_notes": version_notes,
+        "note": semantic_note,
         "semantic_params": data.get("用户问题"),
         "tag_unknown": tag_unknown,
         "label_zero": bool(body.get("_legal_label_zero")),

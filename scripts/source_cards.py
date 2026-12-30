@@ -158,8 +158,15 @@ def _infer_jurisdiction(item: Dict[str, Any], text: str) -> str:
         if city in meta or (label and label.startswith(city.lower())):
             return province
     # 从 URL 的域名前缀补省份：fjyc.gov.cn -> 福建，zj.gov.cn -> 浙江。
-    if len(label) >= 2 and label[:2] in PROVINCE_DOMAIN_PREFIX:
+    # 2026-12-29 反馈：只认省级政府主域（<前缀>.gov.cn，去 www 后 3 段）；
+    # 部委子域（如 xzfg.moj.gov.cn 司法部国家行政法规库）不能按前两位拼出「西藏」。
+    site_labels = labels[labels.index(label):] if label in labels else labels
+    if (len(site_labels) == 3 and site_labels[1:] == ["gov", "cn"]
+            and len(label) >= 2 and label[:2] in PROVINCE_DOMAIN_PREFIX):
         return PROVINCE_DOMAIN_PREFIX[label[:2]]
+    # 部委/国家级站点子域（如 xzfg.moj.gov.cn）不能按前两位猜省份；
+    # 也不一律归「全国」（否则 www.beijing.gov.cn 等省级全拼门户会被误标）；
+    # 无省市线索时留给调用方按 meta 的「全国/中国」词兜底。
     return "全国" if "中国" in meta or "全国" in meta else ""
 
 

@@ -32,9 +32,9 @@
 
 ## 三、报错处理
 
-- `api_key_missing`：走开通引导，不检索、不输出法律结论
+- `api_key_missing`：首次实际检索按 `{baseDir}/reference/onboarding_scripts.md` 运行 `bootstrap.py --auto-login --json` 自动授权；能力咨询只显示短卡，不检索、不输出法律结论
 - `quota_exhausted=true`：停止重试，引导到 `https://platform.dknowc.cn/auth/#/login` 查看积分
-- `401/403`：Key 失效或无权限；按 `{baseDir}/reference/onboarding_scripts.md` 处理，不反复试
+- `401/403`：凭证失效或无权限；按 `{baseDir}/reference/onboarding_scripts.md` 重新完成 OAuth 授权或查看账号权限，不反复试
 - 001 零候选：换法律全名/简称重试；仍无，走语义模式定位
 - 政策文件没有“第X条”：001 已命中但正文是“一、二、（一）”结构时，法条模式返回库内全文（`legal-policy-fulltext`），不要报“未能切出目标条文”，也不要直接跳 WebSearch
 - 库内只有旧版政策：问题含“最新/现行/年份”时，先用 WebSearch 核对是否有新版；报告写清库内版本日期与外部新版日期，不能拿旧版当现行

@@ -1,5 +1,33 @@
 # 变更记录
 
+## v1.1.1（2026-12-29，对外 skill 反馈群 12-29 台账修复；2026-12-30 C9 复审整改）
+
+### 修复
+- **DW-0583** OAuth access 过期但仍有 `refresh_token` 时不再误判未登录：`oauth.is_logged_in()` 与 `ensure_token()` 刷新口径一致；新增 `refreshable` / `access_expired`；fixture 回归。
+- **DW-0587** Python 3.9 兼容：`scripts/initialize.py` 补 `from __future__ import annotations`（`def _parse_args(argv: list) -> dict | None` 在 3.9 下 TypeError）；`tests/test_oauth_auth.py` 同补。
+- **DW-0591** `source_cards.py` 域名前缀补省份仅认省级政府主域（`<前缀>.gov.cn`），`xzfg.moj.gov.cn` 不再误判为西藏、也不一律归全国（`www.beijing.gov.cn` 等不误标）；`websearch_convert.py` / `merge_search_results.py` 保留「办理地域」并可 `--region` 覆盖。
+- **DW-0598** `legal_search.py` 从 001 候选识别更晚的修改决定日期（如《未成年人保护法》2024-04-26），输出 `最新修正日` 与「修改决定未并入正文」提示，不再把 2020-10-17 直接当最新修正日；`reference_date` 路径同样携带 `latest_amendment_date`。
+- **DW-0599** `question_profile.py` 扩充后果/去向类问法（requested 不再为空），无地域线索时 jurisdiction 兜底「全国」。
+- **DW-0604** `deliver_outputs.py` 支持从 `<工作区>/runs/<任务>` 反推工作区根目录交付；豆包宿主保留独立会话 outputs 规则（不被通用 runs 上推截胡）；SKILL.md 要求交付后把绝对路径写进答复。
+- **DW-0607** `initialize.py` 新增 `update` 版本自检字段（读取 SKILL.md 版本 + 官方技能目录，24h 缓存、3s 超时、静默降级；`DKNOWC_UPDATE_CHECK=0` 停用）；含 `download_url/download_name/install_doc/message` 与目录条目安全校验（版本格式、官方下载前缀、包名）；本 Skill 不自动下载替换，按 `message` 引导 SkillHub/平台安装页。
+- **DW-0611** 「候选均被标题规则排除」改为说明库内未收录本体（列出派生文件）并给官方核实入口（国家法律法规数据库 / 中国政府网）；相关 DW-0575 属数据缺《彩票管理条例》本体，未在 skill 层修。
+- **DW-0616** 选本打分增加来源层级权重（全国人大/国家法律法规数据库/中国政府网/两高/司法部优先），非一手站点选本输出「来源提示」。
+- **DW-0620** 语义检索同法异版标注：按发布日期把旧版转载标为「同法历史版本」并提示现行版本日期。
+- **DW-0622** 语义检索全为非立法类公告时按**同源 + 同一标题主体 + 同后缀**折叠（不再把不同项目的公告混折；10→1 同源同主体场景）并提示改用 `--law` 精确模式或宿主 WebSearch 补搜。
+- **DW-0624** `scripts/oauth.py`：授权等待超时的报错补「超时后需重新发起登录：python3 scripts/oauth.py login（旧授权链接已失效）」。
+- **C9（2026-12-30 张子玄最终裁定，OAuth-only 开通）**：新用户只用 OAuth 授权登录开通，移除全部手机号+短信验证码注册回退与非 OAuth 注册入口——删除 `scripts/register_key.mjs`（含 MCP `create_api_key` 落盘 `save-key` / `persist`）；`initialize.py` 移除 `node_*` / `register_script_present` / `registration_ready` / `env_message` 与回退话术，`guide_message` 仅保留 OAuth 引导；`oauth.py` 的浏览器失败/超时提示明确「仅支持 OAuth、不提供其他注册入口」并移除 `token` 调试子命令（不向 stdout 打印 access token）；`SKILL.md` / `README.md` / `reference/onboarding_scripts.md` / `troubleshooting.md` 删除 S0/S1/S2 手机号、验证码、MCP 取 Key 与回退文案，重写为 OAuth-only 引导与失败话术；既有旧 API Key 仅保留兼容读取，不再提供申请/找回/写入入口。测试同步移除 `test_register_key_channel.py`，新增 C9 无非 OAuth 入口/文档扫描回归。
+- **S11（2026-12-30 复审补丁）**：`scripts/oauth.py` 的 `save_state` 将 `_ensure_config_dir` / `mkstemp` / `os.replace` 等 OSError 统一包为 `OAuthError`，提示「OAuth 登录态写盘失败…本次授权未完成…重新运行 python3 scripts/oauth.py login 完成 OAuth 授权」；CLI 增加 OSError 分支（含配置目录权限/重试指引），stdout/stderr 均不打印 token；新增 mkdir/replace/CLI 三条回归断言。
+- **OAuth 方案二（2026-12-30 张子玄确认）**：新增 `scripts/bootstrap.py --auto-login --json`——首次**实际检索**且 `auth_mode=none/search_ready=false` 时，输出短授权卡 → 同回合自动 `oauth.py login` → 复检，最后一行 JSON 的 `state` ∈ `ready/needs_auth/authorizing/authorized`；取消/超时/失败不阻断、exit 0；取消/超时/失败后写冷却标记不反复弹，给重试命令/链接；能力咨询只 `bootstrap.py --json` 出卡不拉浏览器；不检索也可答的任务不强制授权。`initialize.py` 加 `onboarding` 统一短卡字段（`required/headline/cta/benefits/fallback`，权益仅模糊口径+入口）并缩短 `guide_message`；删除旧「先说明→等用户回好→下一轮才 login」话术与规则，重写 `SKILL.md`/`README.md`/`reference/onboarding_scripts.md` 及测试。
+
+### 内核 1.0.11 正式收编（DW-0596 / DW-0603）
+- 官方 1.0.11 包 `溯源核验报告生成器-v1.0.11.zip`：**303,983 B / 18 文件 / 23 条目 / SHA-256 `a39c364684017d732cc288972c2a226ee8ec8f615da855c066b91fe22b4e561d`**；`render_trace_html.py` **238,056 B / `508d57f67cc73df90cb0c7f602aa027206541f5524b596fb91cfc2d85a480b3b`**；其余 4 同 1.0.10 rev4（build `0a7e7842…` / run_paths `bc06fbbf…` / trust `7e2094db…` / chart `5115177b…`）；`--contract` → **kernel_version=1.0.11 / since=1.0.5 / defaults_changed=[]**。
+- **DW-0596**（弹窗被引句改写为从来源摘录按相似度选原句；采用 trusted 版 `_CITE_SIM_MIN=0.30`，无命中→空+提示）与 **DW-0603**（报告标题默认名回退并剥重复前缀）由正式内核 1.0.11 收编；本线 `render_trace_html.py` 已从 !17 `dc899b1b…` 整文件换为 1.0.11 `508d57f6…`（未采用本线旧 `65cafc3b…` 私有改动）。
+
+### 未修（非 skill 层）
+- **DW-0575** 政策库缺《彩票管理条例》本体（001 仅有实施细则）→ 数据侧；已改进报错提示（见 DW-0611）。
+- **DW-0584** 政策库四类 Skill 共用缺《彩票管理条例》→ 数据/平台侧。
+- **DW-0576** 属公文写作 3.10.1 退出码问题，不在法律助手范围。
+
 ## v1.1.0（2026-12-25，OAuth 话术对齐 trusted 1.9.0 + input-capture 升级 + 内核 1.0.10 rev4）
 
 > 张子玄：本次涉及鉴权的更新属较大改动 → 次版本号 **1.1.0**（旧 1.0.14 不再作本次版本号）。

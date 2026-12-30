@@ -3,9 +3,10 @@
 
 宿主应用（WorkBuddy 等）的会话进程可能读不到用户 shell 环境变量——启动早于
 key 写入，或宿主安全更新后不再加载 shell 导出变量（WorkBuddy 5.5.3 实测持续
-读不到）。因此 Key 持久化统一落在本机专用配置文件（XDG 规范路径），脚本直读
-文件，避免误报缺失、触发不必要的手机号验证码引导，也免去"写完 key 必须重启
-宿主"的限制。读取顺序：进程环境变量 → 专用配置文件（两处均无则视为未配置）。
+读不到）。既有旧 Key 保存在本机专用配置文件（XDG 规范路径），脚本直读文件，
+避免误报缺失，也免去"写完 key 必须重启宿主"的限制。新用户只使用 OAuth 授权登录，
+本模块仅为既有旧 API Key 提供兼容读取。读取顺序：进程环境变量 → 专用配置文件
+（两处均无则视为未配置）。
 不读取、不写入、不改写任何 shell 配置文件（如 ~/.zshrc）。key 仅在本机解析并用于
 调用深知接口，不写入任何其他位置，不随公开包分发。
 """
@@ -25,8 +26,7 @@ KEY_FILE_NAME = "api_key"
 def api_key_file_path() -> Path:
     """Key 专用配置文件路径。跨平台：macOS/Linux 用 ~/.config/dknowc/api_key，Windows 用 %APPDATA%/dknowc/api_key。
 
-    DKNOWC_CONFIG_DIR 与注册脚本 register_key.mjs 保持一致：设置后优先使用该目录，
-    避免注册写入自定义目录、检索却仍读默认目录。
+    DKNOWC_CONFIG_DIR 可覆盖配置目录（与 OAuth/更新缓存共用）。
     """
     override = os.environ.get("DKNOWC_CONFIG_DIR", "").strip()
     if override:

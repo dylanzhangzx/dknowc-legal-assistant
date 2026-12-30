@@ -64,6 +64,7 @@ TITLE_KEYS = ("title", "name", "page_title", "pageTitle")
 CONTENT_KEYS = ("content", "snippet", "summary", "text", "description", "cited_text", "citedText")
 SOURCE_KEYS = ("source", "site_name", "siteName", "publisher", "domain", "display_link", "displayLink")
 DATE_KEYS = ("published_at", "publishedAt", "published", "date", "page_age", "pageAge", "datePublished")
+AREA_KEYS = ("办理地域", "地域", "area")
 
 
 def _first(d: dict, keys) -> str:
@@ -256,10 +257,12 @@ def _collect(payload) -> tuple:
         content = _first(d, CONTENT_KEYS)
         source = _first(d, SOURCE_KEYS)
         date = _first(d, DATE_KEYS)
+        area = _first(d, AREA_KEYS)
         if not (title or content):
             continue
         item = candidates.setdefault(url, {})
-        for key, value in (("title", title), ("content", content), ("source", source), ("date", date)):
+        for key, value in (("title", title), ("content", content), ("source", source),
+                           ("date", date), ("area", area)):
             if value and not item.get(key):
                 item[key] = value
     for url, item in candidates.items():
@@ -268,11 +271,11 @@ def _collect(payload) -> tuple:
     return candidates
 
 
-def _make_article(url: str, item: dict, group: str, max_chars: int) -> dict:
+def _make_article(url: str, item: dict, group: str, max_chars: int, area: str = "") -> dict:
     content = item.get("content") or ""
     paragraphs, truncated = _segments(content, max_chars)
     host = _hostname(url)
-    return {
+    article = {
         "文章Id": "ws-" + hashlib.sha1(url.encode("utf-8")).hexdigest()[:12],
         "文章类型": ARTICLE_TYPE,
         "文件标签": ["外部联网"],
@@ -290,10 +293,16 @@ def _make_article(url: str, item: dict, group: str, max_chars: int) -> dict:
         "段落": paragraphs,
         "_truncated": truncated,
     }
+    # 2026-12-29 反馈：保留办理地域（输入条目自带或 --region 指定），
+    # 让材料画像/地区闸门可覆盖，不再只靠域名前缀猜省份。
+    area_value = (area or item.get("area") or "").strip()
+    if area_value:
+        article["办理地域"] = area_value
+    return article
 
 
 def convert(payload, query: str = "", group: str = DEFAULT_GROUP, max_results: int = 50,
-            max_chars: int = 20000) -> dict:
+            max_chars: int = 20000, region: str = "") -> dict:
     if isinstance(payload, dict) and not query:
         query = str(payload.get("query") or payload.get("q") or "").strip()
 
@@ -316,7 +325,7 @@ def convert(payload, query: str = "", group: str = DEFAULT_GROUP, max_results: i
         if len(articles) >= max_results:
             meta["truncated_by_limit"] = len(candidates) - len(articles) - meta["dropped_no_excerpt"]
             break
-        article = _make_article(url, item, group, max_chars)
+        article = _make_article(url, item, group, max_chars, area=region)
         if article.pop("_truncated"):
             meta["truncated_articles"] += 1
         articles.append(article)
@@ -367,12 +376,14 @@ def main() -> None:
     parser.add_argument("--group", default=DEFAULT_GROUP, help=f"报告检索分组标签，默认「{DEFAULT_GROUP}」")
     parser.add_argument("--max-results", type=int, default=50, help="最多转换条数（默认 50）")
     parser.add_argument("--max-chars", type=int, default=20000, help="单条正文最多字符数（默认 20000）")
+    parser.add_argument("--region", default="", help="为转换结果统一写入「办理地域」（如 全国 / 福建省）；缺省用条目自带的地域")
     parser.add_argument("--allow-empty", action="store_true", help="无可用结果时仍写空产物并以 0 退出")
     args = parser.parse_args()
 
     payload = _load(args.input, args.run)
     result = convert(payload, query=args.query, group=args.group,
-                     max_results=max(1, args.max_results), max_chars=max(200, args.max_chars))
+                     max_results=max(1, args.max_results), max_chars=max(200, args.max_chars),
+                     region=args.region)
     try:
         out = path_guard.safe_write_path(args.output, args.run)
         path_guard.refuse_existing(out, kind="输出")

@@ -1,18 +1,20 @@
 #!/usr/bin/env python3
 """深知法律助手 public 版初始化检查。
 
-API Key 读取：优先进程环境变量 DKNOWC_API_KEY，缺失时从本机专用配置文件
-~/.config/dknowc/api_key 读取（不读取、不改写任何 shell 配置文件）
-（宿主进程早于 key 写入启动、或宿主安全更新后不再加载 shell 导出变量时不误报缺失）。
-注册脚本 register_key.mjs 注册成功后自动把 Key 写入专用配置文件（不写入、不改写任何 shell 配置文件），
-本检查直读该文件，无需重启宿主。不读取、不写入本地 config.ini 中的 Key。
+新用户只用 OAuth 授权登录开通（`scripts/oauth.py login`）；本 Skill 不提供任何
+非 OAuth 注册入口。旧 API Key 仅兼容既有凭证读取：
+优先进程环境变量 DKNOWC_API_KEY，缺失时从本机专用配置文件
+~/.config/dknowc/api_key 读取（不读取、不改写任何 shell 配置文件）。
 """
+
+from __future__ import annotations
 
 import json
 import os
-import shutil
-import subprocess
+import re
 import sys
+import time
+import urllib.request
 from pathlib import Path
 
 
@@ -23,11 +25,19 @@ PLACEHOLDER_KEYS = {"", "your_api_key_here", "你的深知法律助手 API Key",
 # initialize 契约 v2（2026-12-10 定稿）：
 # G-1 参数白名单——只接受实现过能力的命名参数，未知参数/位置参数一律报错 exit 2（不静默忽略）。
 KNOWN_FLAGS = {"--no-verify-key"}
-# 基础链路必需脚本：缺了 skill 就跑不起来；注册脚本 register_key.mjs 不在此列
-# （注册链路不就绪只影响 register_ready 提示，skill 本身仍可用）。
+# 基础链路必需脚本：缺了 skill 就跑不起来。
 REQUIRED_SCRIPTS = ("api_key.py", "legal_client.py")
 # api_key_source 契约取值：environment / key_file / null（api_key.py 内部仍返回 keyfile 字面量）
 SOURCE_ALIASES = {"keyfile": "key_file"}
+
+SKILL_ROOT = Path(__file__).resolve().parent.parent
+UPDATE_CATALOG_URL = "https://platform.dknowc.cn/open-api/maas/skills/v1/catalog"
+UPDATE_TARGET_SLUGS = ("dknowc-legal-assistant-maas", "trusted-legal", "dknowc-legal-assistant")
+UPDATE_DOWNLOAD_PREFIX = "https://down.dknowc.cn/upload/maas/skills/"
+UPDATE_DOWNLOAD_NAME = "dknowc-legal-assistant-maas.zip"
+UPDATE_INSTALL_DOC = "https://platform.dknowc.cn/agent-docs/skills/install.md"
+UPDATE_CACHE_TTL_SECONDS = 24 * 60 * 60
+UPDATE_TIMEOUT_SECONDS = 3
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
@@ -60,10 +70,18 @@ def check_api_key_config():
         source = "environment" if api_key else ""
     permission_warning = None
     if source != "environment" and key_mode is not None and (key_mode & 0o077):
-        permission_warning = (
-            f"Key 文件权限过宽（{oct(key_mode)}）；建议执行 chmod 600 "
-            f"{api_key_file_path_display()}，避免同机其他用户读取。"
-        )
+        key_path_display = api_key_file_path_display()
+        if sys.platform == "win32":
+            # Windows 没有 chmod；用 icacls 去掉继承权限并只授予当前用户（2026-12-29 反馈）。
+            permission_warning = (
+                f"Key 文件权限过宽（{oct(key_mode)}）；建议执行 icacls \"{key_path_display}\" "
+                f"/inheritance:r /grant:r \"%USERNAME%:F\"，避免同机其他用户读取。"
+            )
+        else:
+            permission_warning = (
+                f"Key 文件权限过宽（{oct(key_mode)}）；建议执行 chmod 600 "
+                f"{key_path_display}，避免同机其他用户读取。"
+            )
     oauth_info = _oauth_state_summary()
     oauth_ok = bool(oauth_info and oauth_info.get("logged_in"))
     env_key = (os.environ.get(API_KEY_ENV) or "").strip()
@@ -89,7 +107,7 @@ def check_api_key_config():
         "key_file_permission_warning": permission_warning,
         "key_validated": False,
         "key_validation_error": None,
-        "key_validation_note": "默认做一次轻量检索校验；--no-verify-key 可跳过。Key 失效时按开通引导重新获取。",
+        "key_validation_note": "默认做一次轻量检索校验；--no-verify-key 可跳过。凭证失效时请重新完成 OAuth 授权。",
         "auth_mode": auth_mode,
         "oauth": oauth_info,
         "oauth_login_command": "python3 scripts/oauth.py login",
@@ -117,8 +135,8 @@ def check_api_key_config():
         "api_key_configured": False,
         "api_key_source": None,
         "api_key_hint": (
-            "未检测到可用凭证。请先在浏览器完成 OAuth 授权：python3 scripts/oauth.py login；"
-            "如浏览器不可用，可沿用手机号+注册通行码获取 API Key。"
+            "未检测到可用凭证。请先完成 OAuth 授权：python3 scripts/oauth.py login；"
+            "本 Skill 仅支持 OAuth 开通，不提供其他注册入口。"
             f"（{API_KEY_ENV} 为旧 API Key 回退，仍有效。）"
         ),
         "search_note": f"当前缺少可用凭证（OAuth 登录态或 {API_KEY_ENV}），暂时不能查询法律法规、司法解释、政策依据和可信溯源内容。",
@@ -133,16 +151,141 @@ def api_key_file_path_display() -> str:
         return "~/.config/dknowc/api_key"
 
 
-def _node_status() -> dict:
-    node = shutil.which("node")
-    if not node:
-        return {"node_available": False, "node_version": None, "node_ok": False}
+# ---------- 版本自检（2026-12-29 反馈）----------
+
+def _parse_version(value: str) -> tuple:
+    parts = []
+    for piece in str(value or "").split("."):
+        m = re.match(r"^(\d+)", piece)
+        parts.append(int(m.group(1)) if m else 0)
+    return tuple(parts) or (0,)
+
+
+def _update_cache_path() -> Path:
+    """缓存与 api_key 同目录（DKNOWC_CONFIG_DIR / XDG / APPDATA）；按技能隔离文件名。"""
     try:
-        out = subprocess.check_output([node, "--version"], text=True, timeout=5).strip()
-        major = int(out.lstrip("v").split(".")[0])
-        return {"node_available": True, "node_version": out, "node_ok": major >= 18}
+        from api_key import api_key_file_path
+        return api_key_file_path().parent / "update_check_legal.json"
     except Exception:
-        return {"node_available": True, "node_version": None, "node_ok": False}
+        return Path.home() / ".config" / "dknowc" / "update_check_legal.json"
+
+
+def _read_update_cache():
+    try:
+        return json.loads(_update_cache_path().read_text(encoding="utf-8", errors="ignore"))
+    except Exception:
+        return None
+
+
+def _write_update_cache(latest: str, download_url=None, download_name=None) -> None:
+    try:
+        path = _update_cache_path()
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps({
+            "checked_at": time.time(),
+            "latest_version": latest,
+            "download_url": download_url,
+            "download_name": download_name,
+        }, ensure_ascii=False), encoding="utf-8")
+        try:
+            os.chmod(path, 0o600)
+        except OSError:
+            pass
+    except Exception:
+        pass
+
+
+def _local_skill_version() -> str:
+    try:
+        text = (SKILL_ROOT / "SKILL.md").read_text(encoding="utf-8", errors="ignore")
+    except OSError:
+        return ""
+    for line in text.splitlines()[:40]:
+        m = re.match(r'^version:\s*["\']?([0-9][0-9A-Za-z.\-]*)', line.strip())
+        if m:
+            return m.group(1)
+    return ""
+
+
+def _fetch_catalog_entry():
+    try:
+        req = urllib.request.Request(UPDATE_CATALOG_URL,
+                                     headers={"User-Agent": "dknowc-legal-assistant-update-check"})
+        with urllib.request.urlopen(req, timeout=UPDATE_TIMEOUT_SECONDS) as resp:
+            payload = json.loads(resp.read().decode("utf-8", errors="ignore"))
+        for entry in (payload or {}).get("data") or []:
+            if (entry.get("slug") in UPDATE_TARGET_SLUGS
+                    or entry.get("canonicalSlug") in UPDATE_TARGET_SLUGS
+                    or entry.get("catalogSlug") in UPDATE_TARGET_SLUGS):
+                return entry
+    except Exception:
+        pass
+    return None
+
+
+def _catalog_entry_is_safe(latest, download_url, download_name) -> bool:
+    """目录条目硬校验：版本号点分数字、下载地址在官方前缀、包名一致（防更新源被替换）。"""
+    if not re.fullmatch(r"\d+(\.\d+)*", str(latest or "")):
+        return False
+    if not str(download_url or "").startswith(UPDATE_DOWNLOAD_PREFIX):
+        return False
+    if str(download_name or "") != UPDATE_DOWNLOAD_NAME:
+        return False
+    return True
+
+
+def check_update() -> dict:
+    """版本自检：远端目录版本 > 本地 SKILL.md version 才提示更新；失败静默降级。
+
+    本 Skill 不带自动升级脚本：只如实给出 current/latest/update_available，
+    message 引导通过深知平台安装页更新，不自行下载替换。
+    """
+    result = {
+        "checked": False, "source": None, "current_version": None,
+        "latest_version": None, "update_available": False,
+        "download_url": None, "download_name": None,
+        "install_doc": UPDATE_INSTALL_DOC, "message": None, "reason": None,
+    }
+    try:
+        current = _local_skill_version()
+        result["current_version"] = current or None
+        if os.environ.get("DKNOWC_UPDATE_CHECK", "").strip() == "0":
+            result["reason"] = "disabled_by_env"
+            return result
+        cache = _read_update_cache()
+        if cache and (time.time() - float(cache.get("checked_at") or 0)) < UPDATE_CACHE_TTL_SECONDS:
+            latest = str(cache.get("latest_version") or "")
+            download_url = cache.get("download_url")
+            download_name = cache.get("download_name")
+            source = "cache"
+        else:
+            entry = _fetch_catalog_entry() or {}
+            latest = str(entry.get("version") or "")
+            download_url = entry.get("downloadUrl")
+            download_name = entry.get("downloadName")
+            if latest:
+                _write_update_cache(latest, download_url, download_name)
+            source = "live"
+        if not latest:
+            result["reason"] = "catalog_unavailable"
+            return result
+        if not _catalog_entry_is_safe(latest, download_url, download_name):
+            result["reason"] = "catalog_entry_rejected"
+            return result
+        result.update({
+            "checked": True, "source": source, "latest_version": latest,
+            "download_url": download_url, "download_name": download_name,
+        })
+        if current and _parse_version(latest) > _parse_version(current):
+            result["update_available"] = True
+            result["message"] = (
+                f"检测到「深知法律助手」有新版本 v{latest}（当前安装 v{current}）。"
+                "本 Skill 不自动下载替换，请通过深知平台安装页更新；"
+                "当前版本功能完好，可直接继续任务。"
+            )
+    except Exception:
+        result["reason"] = result["reason"] or "error"
+    return result
 
 
 def _verify_key() -> tuple:
@@ -186,6 +329,20 @@ def _parse_args(argv: list) -> dict | None:
     return {"no_verify_key": "--no-verify-key" in argv}
 
 
+def _onboarding(search_ready: bool) -> dict:
+    """短授权卡（方案二，五线统一 schema）：权益只写模糊口径，不编造数字。"""
+    return {
+        "required": not search_ready,
+        "headline": "还差一步：授权「深知可信知识服务」后即可开始",
+        "cta": {"label": "立即授权", "action": "oauth_login"},
+        "benefits": {
+            "summary": "开通免费；新用户注册有免费积分，具体以平台页面为准",
+            "url": MAAS_PLATFORM_URL,
+        },
+        "fallback": "浏览器没有打开？可复制授权链接到浏览器打开，或稍后重试。",
+    }
+
+
 def main(argv=None) -> int:
     argv = list(sys.argv[1:] if argv is None else argv)
     options = _parse_args(argv)
@@ -215,36 +372,20 @@ def main(argv=None) -> int:
     ready = not blocking_issues
     search_ready = not search_blocking_issues and status["api_key_configured"]
 
-    # node 运行时只影响注册链路（register_key.mjs），检索本身用 python3 即可，不作为阻断项。
-    node_status = _node_status()
-    register_script_present = (Path(__file__).resolve().parent / "register_key.mjs").is_file()
-
     print(json.dumps({
         **status,
         "python_executable": sys.executable,
-        "node_available": node_status["node_available"],
-        "node_version": node_status["node_version"],
-        "node_ok": node_status["node_ok"],
-        "register_script_present": register_script_present,
-        "registration_ready": node_status["node_ok"] and register_script_present,
+        "update": check_update(),
         "blocking_issues": blocking_issues,
         "ready": ready,
         "search_blocking_issues": search_blocking_issues,
         "search_ready": search_ready,
-        # guide_message：需要检索但 Key 未配置/未通过校验时给用户的引导话术（S1 三段式：价值 / 开通方式 / 退路+样例钩子）。
-        # Agent 在检索方向确认后向用户转述本话术（可结合任务补充上下文），要素不得删改。
+        # guide_message：1–2 句短说明（OAuth-only）；短授权卡结构化字段见 onboarding。
         "guide_message": None if search_ready else (
-            "还没开通「深知可信知识服务」的授权。\n\n"
-            "你问的涉及法律条文和具体规则，普通搜索给不了可靠依据。开通后能查到有原文出处的法律、行政法规、司法解释、地方性法规，每条都能点开原文；还会生成带 AI 自验收的溯源报告，逐句核对引用与原文，结论有据可查。\n\n"
-            "开通免费；新用户注册有免费积分（具体以平台页面为准）。\n\n"
-            "同意的话回我一句「好」，我在浏览器打开授权页，你点「同意」就行——不用在对话里发手机号或验证码；页面尚未登录会提示登录，已有账号直接登录。授权完成后我接着查。"
+            "开通「深知可信知识服务」授权后，可查有原文出处的法律条文并生成可逐条回看的溯源报告。"
+            "开通免费；新用户注册有免费积分，具体以平台页面为准。"
         ),
-        # env_message：注册所需运行环境缺失时给用户的统一话术——不暴露组件名（node 对用户无意义）；
-        # 就绪时不输出任何环境话题。完整场景话术见 reference/onboarding_scripts.md S6。
-        "env_message": (
-            "检测到本机开通检索还差一个小程序环境（约 1 分钟，只装一次），我现在装好可以吗？"
-            if not node_status["node_ok"] or not register_script_present else None
-        ),
+        "onboarding": _onboarding(search_ready),
         "maas_platform_url": MAAS_PLATFORM_URL,
         # gate_pass 只表示「脚本成功执行完」（契约 §2.2，成功出口恒 true）；
         # 环境是否就绪一律看 ready / search_ready，不看标记。

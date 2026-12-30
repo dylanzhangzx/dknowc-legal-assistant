@@ -72,6 +72,9 @@ REQUEST_KEYWORDS = {
     "计算": ("计算", "怎么算", "利息", "赔偿", "补偿"),
     "最新": ("最新", "现行", "2026", "2025"),
     "逐项": ("逐项", "分别", "列举", "几项"),
+    # 2026-12-29 反馈：后果 / 去向类问法（「逾期未兑奖有什么后果」）此前抽不出 requested，
+    # 画像校验直接失败、重试仍失败。
+    "后果": ("后果", "去向", "怎么处理", "如何处理", "怎么办", "会导致", "什么影响", "有什么影响"),
 }
 
 LOCALITY_RE = re.compile(r"([一-龥]{2,8}(?:县|区|市|旗))")
@@ -164,6 +167,10 @@ def _extract_requested(question: str) -> List[str]:
     # 旧逻辑会产出空 requested → question_profile 直接报错、Agent 白跑一轮重试。
     if re.search(r"第[零一二三四五六七八九十百千0-9]+条", question) or "原文" in question or "条文" in question:
         return ["条文原文"]
+    # 通用兜底（2026-12-29 反馈）：仍抽不出时按疑问词给一个保守的「要点」，
+    # 不让画像因 requested 为空直接中断。
+    if re.search(r"(有什么|有哪些|什么|如何|怎么|能否|可以吗|吗[？?]?$)", question):
+        return ["要点"]
     return []
 
 
@@ -182,8 +189,10 @@ def build_profile(question: str, as_of: str = "", jurisdiction: str = "") -> Dic
     question = (question or "").strip()
     date_match = DATE_RE.search(question)
     _jur = _extract_jurisdiction(question, jurisdiction)
-    if not _jur and re.search(r"第[零一二三四五六七八九十百千0-9]+条", question) and ("原文" in question or "条文" in question):
-        _jur = "全国"  # 纯法条原文查询与属地无关，按全国口径，避免画像缺 jurisdiction 报错
+    if not _jur:
+        # 2026-12-29 反馈：问句没有地域线索时按全国口径兜底（属地问句由 region_gate
+        # 先反问一次，拿不到再走 national_fallback），避免画像因 jurisdiction 为空直接失败。
+        _jur = "全国"
     _entities = _extract_entities(question)
     if not _entities:
         _entities = [_jur] if _jur else [question[:16]]

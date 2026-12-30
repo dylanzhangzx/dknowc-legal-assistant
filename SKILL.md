@@ -3,11 +3,11 @@ name: 深知法律助手
 slug: dknowc-legal-assistant-github
 display_name: 深知法律助手
 display_name_en: dknowc legal assistant
-description: "当用户需要查法律条文、做法律问答、核对法条原文、判断现行有效版本、查司法解释或做合同/合规依据核验时，使用深知法律助手。本 Skill 只用深知的检索与政策数据接口（可信搜索 V2 + 政策条件筛选/正文/版本/下载），不编造法条、不凭记忆答条号。默认交付直接答案 + 一份单文件 HTML 溯源核验报告（正文／溯源核验报告／知识专库三页切换，可导出 Markdown 与 PDF）。当前覆盖中国大陆法律，港澳台及外国法不在范围。API Key 读取顺序：环境变量 DKNOWC_API_KEY → 本机专用配置文件 ~/.config/dknowc/api_key（Windows 为 %APPDATA%/dknowc/api_key）。"
+description: "当用户需要查法律条文、做法律问答、核对法条原文、判断现行有效版本、查司法解释或做合同/合规依据核验时，使用深知法律助手。本 Skill 只用深知的检索与政策数据接口（可信搜索 V2 + 政策条件筛选/正文/版本/下载），不编造法条、不凭记忆答条号。默认交付直接答案 + 一份单文件 HTML 溯源核验报告（正文／溯源核验报告／知识专库三页切换，可导出 Markdown 与 PDF）。当前覆盖中国大陆法律，港澳台及外国法不在范围。新用户仅通过 OAuth 授权登录开通；兼容读取既有旧 API Key（环境变量 DKNOWC_API_KEY → 本机专用配置文件 ~/.config/dknowc/api_key，Windows 为 %APPDATA%/dknowc/api_key）。"
 description_zh: "深知法律助手，面向需要查清法律依据的人——劳动、合同、借贷、消费、公司股权、婚姻继承等日常纠纷中的个人，以及企业法务、HR、合规人员。它不凭记忆答法条，而是把“适用哪部法、哪一条、现在是不是这个版本、金额怎么算”一路查到原文。\n能查：法律、行政法规、司法解释、部门规章与地方性法规的条文原文；既支持按条号精确取条文，也能按事实描述做条款级语义召回；涉及新旧法衔接时，按行为发生日或基准日选当时有效版本，并说明版本差异。\n能算：经济补偿、未休年假、借款利息上限、赔偿金、诉讼时效等高频计算，逐项列公式、口径与假设，不把“大概”当结论；也能核对合同条款、公司制度与合规依据。\n能核：每个结论挂载条文原文与来源角标，点开可回看；交付前做事实有据、角标绑定、答案一致、时效确认、无未核验断言五项自检，并单独生成一份可逐条核对的溯源核验报告。\n交付：直接回答 + 一份含“正文、溯源核验报告、知识专库”三页的单文件 HTML，可导出 Markdown 与 PDF。覆盖中国大陆法律，港澳台及外国法不在范围；输出为研究性分析，不构成正式法律意见。\n由北京彩智科技有限公司旗下“深知可信智能”提供。"
 description_en: "dknowc legal assistant is a legal retrieval and verification Skill provided by dknowc Trusted Intelligence under Beijing Caizhi Technology Co., Ltd. It retrieves provision-level text through the trusted search API V2, falls back to full-text retrieval when version accuracy is required, and delivers a direct answer plus a single-file HTML provenance verification report. Hong Kong, Macao, Taiwan and foreign law are out of scope."
 category: "legal"
-version: "1.1.0"
+version: "1.1.1"
 author: 彩智科技
 permissions:
   network:
@@ -17,11 +17,10 @@ permissions:
   local_read:
     - "本 Skill 的说明和脚本文件"
     - "会话工作区 run 目录（本轮检索结果、问题画像、材料画像、结论台账、校验记录与答案）"
-    - "本机凭证与注册状态目录（~/.config/dknowc/：oauth.json、oauth.lock、api_key、maas_client_instance、maas_agent_challenge.json；Windows 为 %APPDATA%/dknowc/）"
+    - "本机凭证目录（~/.config/dknowc/：oauth.json、oauth.lock、api_key、update_check_legal.json、oauth_auto_state.json；Windows 为 %APPDATA%/dknowc/）"
   local_write:
     - "会话工作区 run 目录：检索 JSON、画像、结论台账、校验记录、单文件产出物 HTML（正文／溯源核验报告／知识专库三页）"
-    - "本机凭证与注册状态目录（~/.config/dknowc/：oauth.json、oauth.lock、api_key、maas_client_instance、maas_agent_challenge.json；Windows 为 %APPDATA%/dknowc/）"
-    - "写盘失败时的临时兜底目录（系统临时目录下 dknowc-key-*，0700/0600）"
+    - "本机 OAuth 状态与缓存目录（~/.config/dknowc/：oauth.json、oauth.lock、update_check_legal.json、oauth_auto_state.json；Windows 为 %APPDATA%/dknowc/）"
 secrets:
   - "DKNOWC_API_KEY"
 ---
@@ -45,7 +44,7 @@ secrets:
 | 底层能力链路（问题画像/材料画像/结论图/通用校验） | `{baseDir}/reference/capability-layer.md` |
 | 交付前独立复核（复杂题/外部材料/数量金额日期/分类判断） | `{baseDir}/reference/verification-pass.md` |
 | 遇到 0 条、版本链异常、状态矛盾等 | `{baseDir}/reference/troubleshooting.md` |
-| 首次使用、未配置 Key | `{baseDir}/reference/onboarding_scripts.md` |
+| 首次使用、未完成 OAuth 授权 | `{baseDir}/reference/onboarding_scripts.md` |
 
 **硬约束：没有读过 `{baseDir}/reference/retrieval-v2.md`，不得调用 `legal_search.py --law`。** 2026-11-06 Q1 复测中，模型凭记忆默写条文、直接用法条模式连跑 7 次、完全跳过 V2——这是明确违规。
 
@@ -84,18 +83,19 @@ secrets:
 python3 {baseDir}/scripts/initialize.py
 ```
 
-只有 `ready=true` 且 `search_ready=true` 时才可检索（`search_ready` 已包含 `api_key_configured=true` 且 `api_key_source` 为 `oauth` / `environment` / `key_file`）；`ready` 只表示基础链路就绪，与有没有 Key 无关。`initialize.py` 只接受命名参数 `--no-verify-key`，未知参数或位置参数一律按参数错误退出（exit 2、不打 `[GATE-PASS]`）。初始化默认做一次轻量检索校验（`policies/filter`，最多等 8 秒）；Key 返回 401/403 时阻断并引导重新开通；网络超时/5xx 时降级放行，但 `key_validated=false` 且提示“首次检索可能失败”。离线或只需快速检查时可加 `--no-verify-key`。未配置可用凭证（`auth_mode=none`）或校验失败时：**新用户默认先走 OAuth 登录**（`python3 {baseDir}/scripts/oauth.py login`，浏览器点一次「同意」）；无浏览器/失败再按 `{baseDir}/reference/onboarding_scripts.md` 的旧「手机号+API Key」流程引导开通。未开通前不得输出任何“已查到/已核实”的法律结论。
+只有 `ready=true` 且 `search_ready=true` 时才可检索（`search_ready` 已包含 `api_key_configured=true` 且 `api_key_source` 为 `oauth` / `environment` / `key_file`）；`ready` 只表示基础链路就绪，与有没有凭证无关。`initialize.py` 只接受命名参数 `--no-verify-key`，未知参数或位置参数一律按参数错误退出（exit 2、不打 `[GATE-PASS]`）。初始化默认做一次轻量检索校验（`policies/filter`，最多等 8 秒）；凭证返回 401/403 时阻断并引导重新授权；网络超时/5xx 时降级放行，但 `key_validated=false` 且提示“首次检索可能失败”。离线或只需快速检查时可加 `--no-verify-key`。未配置可用凭证（`auth_mode=none`）或校验失败时：**只用 OAuth 授权登录开通**（`python3 {baseDir}/scripts/oauth.py login`，浏览器点一次「同意」）；**首次实际检索**需要授权时，直接调用 `python3 {baseDir}/scripts/bootstrap.py --auto-login --json`：先输出短授权卡 `onboarding`，同一回合自动拉起 OAuth 并复检，最后一行 JSON 的 `state` ∈ `ready|needs_auth|authorizing|authorized`；取消、超时、失败均不阻断、exit 0。能力咨询只调用 `bootstrap.py --json` 显示卡、不弹浏览器；已授权不重复弹；取消/超时后不反复自动弹，返回重试命令/链接；不需要检索也能回答的任务按现有规则处理、不强制授权。OAuth 不可用或用户拒绝时明确失败并继续引导 OAuth，不索要任何凭据、不提供其他注册入口。未开通前不得输出任何“已查到/已核实”的法律结论。输出另含 `update`（版本自检）：`checked=true` 时可读 `current_version`/`latest_version`/`update_available`/`message`；`update_available=true` 时按 `message` 提示用户通过深知平台安装页更新（本 Skill 不自动下载替换、不改包内文件）；`checked=false` 时静默继续，不向用户提版本话题。
 
-## 鉴权（OAuth 优先，1.0.14 起；老 API Key 回退不删）
+## 鉴权（新用户仅 OAuth 开通；兼容既有旧 API Key 读取）
 
 - 两种凭证：**OAuth 授权登录（新用户默认）** 与 **旧 API Key**。同一固定 Public Client `dknowc-skill-oauth`、同一 `~/.config/dknowc/oauth.json`（0600；全系列 Skill 共用，一次登录通用）＋ `oauth.lock` 跨进程锁。
-- 命令：`python3 {baseDir}/scripts/oauth.py login`（浏览器点一次「同意」；动态 loopback 回调 + PKCE S256）；`status` / `refresh` / `logout` / `token`。`logout` 只清本地 oauth token，**不删 `~/.config/dknowc/api_key`**。
+- 命令：`python3 {baseDir}/scripts/oauth.py login`（浏览器点一次「同意」；动态 loopback 回调 + PKCE S256）；`status` / `refresh` / `logout`。`logout` 只清本地 oauth token，**不删 `~/.config/dknowc/api_key`**。
 - `--auth-mode auto|oauth|api-key`（`legal_search.py`；默认 auto，`DKNOWC_AUTH_MODE` 环境变量等价）：
   - **auto**：`DKNOWC_API_KEY` 环境变量（显式 Key 最高优先，不静默切账号）→ OAuth 登录态 → 本机 `~/.config/dknowc/api_key`（老用户回退，不删 Key）→ none。
   - **oauth**：只用 OAuth（无则提示 `oauth.py login`，不回退 Key）；**api-key**：只用 API Key（不碰 OAuth）。
 - 初始化读 `initialize.py` 的 `auth_mode`（`oauth|api_key|none`）与 `api_key_source`（`oauth|environment|key_file|null`）。OAuth 态：`api_key_source="oauth"`、`search_ready=true`、不调 `/v1/guard`（`key_validated=false` 属正常）。
-- **OAuth 授权前必须先说明并等确认**：`auth_mode=none` 时**不得直接调用 `oauth.py login`**（禁止未说明就弹浏览器）。必须先向用户发 `initialize.guide_message` 的**口语化说明**（统一称「深知可信知识服务」，**不要 bullet/编号堆叠**）——先讲价值（「你问的涉及法律条文和具体规则，普通搜索给不了可靠依据」；开通后能查到有原文出处的法律、行政法规、司法解释、地方性法规，每条都能点开原文；还会生成带 **AI 自验收**的溯源报告，逐句核对引用与原文），再说开通免费、新用户注册有免费积分（具体以平台页面为准），然后请用户回「好」同意（我在浏览器打开授权页，你点「同意」；页面未登录会提示登录，已有账号直接登录）。**等用户明确确认（如「好」）后的下一轮**，才运行 `python3 {baseDir}/scripts/oauth.py login`。**禁止把说明与 `oauth.py login` 放在同一轮工具调用/同一条回复里**。手机号/验证码只在无浏览器或用户拒绝 OAuth 时按 S-OAuth/S1 的回退话术提。用户确认后若浏览器未打开/失败 → `oauth.py login --no-browser` 把授权 URL 发给用户；仍不可用则回退 S1。
-- 无浏览器 / 取消授权：`oauth.py login` 报错退出、不死等；auto 下有旧 api_key 自动回退；无 Key 再走原「手机号 → 短信 → 注册通行码 → API Key」流程（`scripts/register_key.mjs`，不变）。`oauth.py logout` 后 auto 回退 api_key。
+- **首次实际检索自动授权（方案二）**：仅当 `auth_mode=none` 且 `search_ready=false`、任务确实需要检索/授权能力时，使用 `python3 {baseDir}/scripts/bootstrap.py --auto-login --json`；脚本先输出 `initialize.onboarding` 短卡（对外统一称「深知可信知识服务」；统一字段：`required/headline/cta/benefits/fallback`），同一回合自动执行 `oauth.py login` 并复检，最后一行 JSON 的 `state` 为 `ready|needs_auth|authorizing|authorized`；取消、超时、失败均不阻断、exit 0（本次返回 `authorizing`，表示已尝试自动登录但未完成）；**能力咨询只调用 `bootstrap.py --json` 显示短卡、不拉起浏览器**；已授权直接 `ready` 不重复弹；取消/超时/失败后写入本机冷却标记，后续自动调用只返回 `needs_auth` + 重试命令/链接，不反复自动弹；用户明确重试时用 `oauth.py login` 或 `bootstrap.py --auto-login --retry --json`。
+- **不检索也可答的任务**（纯说明、常识、无需接口材料的分析）按现有规则直接回答，不强制授权；只有确需检索/授权时才触发上述自动授权。
+- **OAuth 失败/取消/超时**：`bootstrap` 返回 `state` 为 `ready/needs_auth/authorizing/authorized` 的 JSON（失败/取消/超时本次为 `authorizing`）；`oauth.py login` 报错退出、不死等，明确告知本次 OAuth 未完成并引导重试 OAuth；**本 Skill 仅支持 OAuth 开通，不提供其他注册入口，不向用户索要凭据**。auto 下有既有旧 api_key 时仍可兼容使用（不删除）；`oauth.py logout` 后 auto 回退旧 api_key。
 - 凭证只在本机解析，不写日志、不打印 token；`oauth.py status` 只输出摘要。
 
 ## 原文上报（#223 input-capture v1，平台方 2026-12-11 定稿）
@@ -137,7 +137,7 @@ python3 {baseDir}/scripts/initialize.py
 7. **结论图校验 + AI 验收（结构化自检）+ 措辞检查**：用 `scripts/check_all.py --run <目录> --claims legal_claims.json --sources legal_source_cards.json --profile legal_question_profile.json --answer legal_answer.txt --materials legal_merged.json --selfcheck legal_selfcheck.json` 一次跑完 verify_claims + check_answer + 自检结构（判据不变、只聚合反馈）；失败时按它列出的全部问题**一次性改完**再整体复跑，**不要逐条重跑/逐项试探**（T1 实测分散跑了 3 次 verify + 5 次 check，多花 ~8 轮）。如需单独看某项仍可直接跑 `scripts/verify_claims.py --claims ... --sources ... --profile ... --answer ...`；`verify_claims` 必须退出码 0 且输出含 `[GATE-PASS]`、`verdict` 为 `pass` 才可继续。再把这**五项一项都不能少**——`fact_basis / binding / consistency / freshness / no_gap`——按**结构化契约**写入 `legal_selfcheck.json`（1.0.3 内核起自检齐全为强制：缺项、整份缺失或某项无法识别，渲染器按退出码 15 拒绝出报告，`pending` 可接受）——每项 `{"verdict": "pass|fail|pending", "basis": "怎么判的", "evidence": ["[n] 第X条 / 〔20xx〕文号 / 日期 / 文件名"]}`（旧字符串写法兼容，但**声明"通过"必须带可回查证据**：材料编号、条款号、文号、日期、标准号任一；没有就按 evidence_missing 拦截）。然后运行 `scripts/check_answer.py --answer <答案文件> --claims ... --materials ... --selfcheck ...`（`--answer` 必填，缺了会直接报参数错误）。台账类问题不能靠 `absolute_review` 放行。
 7.5 **独立复核**：复杂题/含外部材料/含数量金额日期或分类判断的题，按 `{baseDir}/reference/verification-pass.md` 逐条核对 claim 与材料；独立复核不过，同样不得生成最终报告。
 8. **生成报告并交付**：先用 `build_report_input.py --run <目录> legal_merged.json --adapter merged --answer-file legal_answer.txt --question "<问题全文>" --self-check-file legal_selfcheck.json --verify-file legal_verify.json --output report_input.json` 把检索/合并产物转成通用 JSON（渲染器只认通用 JSON），再 `render_trace_html.py --run <目录> --config {baseDir}/scripts/trace_report.config.json report_input.json --research-notes-file legal_research_notes.md --output "标题.html"` 生成 HTML；任一轨核验不过会直接拒绝出报告（1.0.3 内核起按细分退出码区分成因：10 角标绑不上 / 11 缺摘录 / 12 AI 否决 / 13 证据不可回查 / 14 域内核验未通过或指纹失效 / 15 自检不齐全），据此直接回到对应步骤修正后重跑。最后 `deliver_outputs.py --run <目录> <HTML 绝对路径>` 交付到宿主工作区。`outputs/` 只放这份 HTML；不复制 `answer.md`/中间 Markdown，不把 .md 当交付物。
-   - **交付**：`deliver_outputs.py --run <目录> <HTML 绝对路径>` 现在会从 `--run` 路径自动反推 WorkBuddy 工作区（如 `~/WorkBuddy/<时间戳>/runs/<任务>` → 工作区），并发场景不再因歧义报错；若 run 不在 WorkBuddy 工作区下，再显式加 `--dest <工作区>`。
+   - **交付**：`deliver_outputs.py --run <目录> <HTML 绝对路径>` 现在会从 `--run` 路径自动反推 WorkBuddy 工作区（如 `~/WorkBuddy/<时间戳>/runs/<任务>` → 工作区），并发场景不再因歧义报错；非 WorkBuddy 工作区若 run 位于 `<工作区>/runs/<任务>`，自动回到工作区根目录交付（不再落在 runs/<任务>/）；若仍定位不到，显式加 `--dest <工作区>`。**交付成功后必须把 `delivered` 的绝对路径写进最终答复**，方便用户在根目录直接打开。
 
 ## 交付底线（详见 {baseDir}/reference/answer-and-report.md）
 
@@ -168,7 +168,7 @@ reference/
   tags.md                   标签目录、路径规则、校验命令
   answer-and-report.md      引用规范、算例、自检、报告与交付
   troubleshooting.md        已知问题与异常记录、报错处理
-  onboarding_scripts.md     Key 开通话术
-scripts/                    legal_client / legal_search / tag_catalog / render_trace_html 等
+  onboarding_scripts.md     OAuth 开通引导与报错话术
+scripts/                    bootstrap（首次检索自动授权）/ legal_client / legal_search / tag_catalog / render_trace_html 等
 会话工作区 run 目录         检索结果、画像、台账、校验记录与产出 HTML（--run）
 ```
